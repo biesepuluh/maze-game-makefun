@@ -87,5 +87,7 @@ export function createSoundBank() {
       [523, 659, 784, 1046].forEach((freq, i) => tone(freq, freq, 0.34, 'triangle', 0.2, i * 0.13));
     },
     click() { tone(660, 520, 0.06, 'triangle', 0.1); },
+    flare() { noiseBurst(0.4, 0.2, 2600); tone(520, 1240, 0.35, 'sawtooth', 0.07); },
+    chalk() { noiseBurst(0.09, 0.09, 3400); tone(1500, 1100, 0.07, 'triangle', 0.05); },
   };
 }

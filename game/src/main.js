@@ -4,8 +4,8 @@
 import { TUNING, VIEW } from './config.js';
 import { cellAt, cellIndex, findPathAStar } from './maze.js';
 import {
-  createLevelState, exploredFraction, formatTime, lanternRadius,
-  noteSeenPickups, revealAroundCell, revealAroundPlayer,
+  createLevelState, dropChalk, exploredFraction, formatTime, lanternRadius,
+  noteSeenPickups, revealAroundCell, revealAroundPlayer, starRating, useFlare,
 } from './world.js';
 import { boardPointToCell, drawScene } from './render.js';
 import { bindKeyboard, bindMousePathfinding } from './input.js';
@@ -32,6 +32,7 @@ const ui = {
   selectedLevel: 0,
   endlessSeed: Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 90000) + 1000,
   bestTimes: loadBestTimes(),
+  stars: loadStars(),
 };
 let state = makeTitleState();
 
@@ -53,6 +54,27 @@ function saveBestTime(levelIndex, seconds) {
     } catch {
       // Private browsing: best times simply last this visit.
     }
+  }
+}
+
+// Campaign stars per level (best rating kept), shown on the title screen.
+function loadStars() {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem('lantern-deep.stars') || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStars(levelIndex, stars) {
+  if (levelIndex >= 5) return; // endless depths earn no campaign stars
+  if (stars <= (ui.stars[levelIndex] || 0)) return;
+  ui.stars[levelIndex] = stars;
+  try {
+    window.localStorage.setItem('lantern-deep.stars', JSON.stringify(ui.stars));
+  } catch {
+    // Private browsing: stars simply last this visit.
   }
 }
 
@@ -99,6 +121,7 @@ function tryStepToward(cell) {
   const wall = dx === 1 ? 'east' : dx === -1 ? 'west' : dy === 1 ? 'south' : 'north';
   if (player.cell.walls[wall]) return false;
   player.target = cell;
+  player.lastDir = { dx, dy };
   if (dx !== 0) player.facing = dx;
   return true;
 }
@@ -148,6 +171,7 @@ function finishLevel() {
   state.finished = true;
   ui.screen = 'finish';
   saveBestTime(state.levelIndex, state.time);
+  saveStars(state.levelIndex, starRating(state));
   sound.door();
   sound.finish();
   announce('Escaped in ' + formatTime(state.time) + '.');
@@ -235,12 +259,41 @@ function updatePlay(dt, heldDirection) {
   }
   if (state.toastFor > 0) state.toastFor -= dt;
   if (state.routeFlashFor > 0) state.routeFlashFor -= dt;
+  if (state.flareFor > 0) state.flareFor -= dt;
   if (state.invulnerableFor > 0) state.invulnerableFor -= dt;
   updatePlayer(dt, heldDirection);
   if (ui.screen === 'play') updateSentries(dt); // finishing mid-step ends the run
 }
 
 // --- actions --------------------------------------------------------------
+
+function burnFlare() {
+  if (ui.screen !== 'play') return;
+  const result = useFlare(state);
+  if (result === 'lit') {
+    sound.flare();
+    showToast('Flare! −' + TUNING.flareOilCost + '% oil — the map blooms open.', 2.6);
+    announce('Flare burned. A wide circle is revealed on the map.');
+  } else {
+    sound.locked();
+    showToast('Not enough oil for a flare (needs ' + TUNING.flareOilCost + '%).', 2.6);
+  }
+}
+
+function markChalk() {
+  if (ui.screen !== 'play') return;
+  const result = dropChalk(state);
+  if (result === 'marked') {
+    sound.chalk();
+    showToast('Chalk arrow marked — Chalk ×' + state.chalkLeft + ' left.', 2);
+  } else if (result === 'picked-up') {
+    sound.chalk();
+    showToast('Chalk picked back up — Chalk ×' + state.chalkLeft + '.', 2);
+  } else {
+    sound.locked();
+    showToast('Out of chalk! Press C on an old mark to reclaim it.', 2.6);
+  }
+}
 
 function handleButton(action) {
   sound.unlock();
@@ -335,6 +388,20 @@ function nearbyCell(staged, centre, minDist, maxDist, avoid) {
   return options[0] || centre;
 }
 
+// Leave chalk arrows on the walked route behind the player, pointing the
+// way the run travelled — the tool in use, not just in the HUD.
+function stageChalkMarks(staged, stepsBack) {
+  for (const back of stepsBack) {
+    const at = staged.trail.length - 1 - back;
+    if (at < 0 || at + 1 >= staged.trail.length) continue;
+    const cell = staged.maze.cells[staged.trail[at]];
+    const next = staged.maze.cells[staged.trail[at + 1]];
+    if (staged.chalkMarks.some((mark) => mark.cell === cell)) continue;
+    staged.chalkMarks.push({ cell, dir: { dx: next.x - cell.x, dy: next.y - cell.y } });
+    staged.chalkLeft--;
+  }
+}
+
 function stageCover() {
   const staged = createLevelState(1, campaignSeed);
   const toKey = findPathAStar(staged.maze, staged.start, staged.key);
@@ -359,8 +426,11 @@ function stageCover() {
     staged.sentries[0].y = sentryCell.y;
     staged.sentries[0].home = sentryCell;
   }
+  stageChalkMarks(staged, [2, 5, 8]);
+  staged.flareFor = 2.1; // a flare just burned: burst ring still expanding
+  staged.flaresUsed = 1;
   noteSeenPickups(staged);
-  staged.toast = 'Brass key in hand — reach the glowing EXIT!';
+  staged.toast = 'Flare lit, chalk marked — reach the glowing EXIT!';
   staged.toastFor = 99;
   ui.bestTimes[1] = 102.65;
   return staged;
@@ -384,6 +454,7 @@ function stageKey() {
     staged.sentries[0].y = sentryCell.y;
     staged.sentries[0].home = sentryCell;
   }
+  stageChalkMarks(staged, [3, 7]);
   noteSeenPickups(staged);
   staged.time = 142.75;
   staged.steps = 286;
@@ -408,7 +479,9 @@ function stageFinish() {
   staged.time = 58.45;
   staged.steps = 132;
   staged.oil = 47;
+  stageChalkMarks(staged, [4, 9]);
   ui.bestTimes[0] = 58.45;
+  ui.stars[0] = 3;
   ui.screen = 'finish';
   return staged;
 }
@@ -422,6 +495,7 @@ function runShot(name) {
     state = makeTitleState();
     ui.screen = 'title';
     ui.bestTimes = [58.45, 102.65, null, null, null];
+    ui.stars = [3, 2, 0, 0, 0];
     ui.endlessSeed = campaignSeed;
   }
   state.demoFrozen = true;
@@ -440,6 +514,8 @@ function runShot(name) {
 function runGame() {
   const keyboard = bindKeyboard({
     onAnyKey: () => sound.unlock(),
+    onFlare: burnFlare,
+    onChalk: markChalk,
     onPause: () => {
       if (ui.screen === 'play') ui.screen = 'paused';
       else if (ui.screen === 'paused') ui.screen = 'play';

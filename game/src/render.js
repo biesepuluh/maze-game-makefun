@@ -1,10 +1,12 @@
 // All drawing: stone maze, lantern light, fog-of-war minimap, HUD and the
 // title / pause / finish screens. Reads world state, never changes rules
 // (it only records where buttons were drawn so clicks can find them).
-import { BOARD, COLORS, LEVELS, PANEL, VIEW } from './config.js';
+import { BOARD, COLORS, LEVELS, PANEL, TUNING, VIEW } from './config.js';
 import { cellIndex } from './maze.js';
 import { cellNoise } from './random.js';
-import { computeScore, exploredFraction, formatTime, lanternRadius, starRating } from './world.js';
+import {
+  computeScore, exploredFraction, formatTime, lanternRadius, nearestSentry, starRating,
+} from './world.js';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
@@ -114,10 +116,52 @@ function tileKind(state, tx, ty) {
   };
 }
 
+// Per-depth wall dressing: moss cushions, glowing embers, violet crystals
+// or damp streaks — the accent that makes each level's screenshot its own.
+function drawWallDecor(ctx, theme, noise, px, py, tile, brightness) {
+  if (theme.decor === 'moss' && noise > 0.55) {
+    ctx.fillStyle = 'hsla(96, 68%, ' + (34 * brightness + 12).toFixed(0) + '%, 0.75)';
+    ctx.beginPath();
+    ctx.arc(px + tile * (0.25 + noise * 0.45), py + tile * 0.7, tile * 0.24, 0, Math.PI * 2);
+    ctx.arc(px + tile * 0.72, py + tile * 0.42, tile * 0.15, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (theme.decor === 'ember' && noise > 0.58) {
+    // Hot seams in the stone: a dark crack with a bright orange core.
+    ctx.strokeStyle = 'rgba(30,8,2,0.8)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(px + tile * 0.15, py + tile * 0.8);
+    ctx.lineTo(px + tile * 0.5, py + tile * 0.45);
+    ctx.lineTo(px + tile * 0.85, py + tile * 0.62);
+    ctx.stroke();
+    ctx.strokeStyle = 'hsla(32, 100%, ' + (52 + 20 * brightness).toFixed(0) + '%, 0.95)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = 'hsla(40, 100%, 68%, 0.95)';
+    ctx.beginPath();
+    ctx.arc(px + tile * 0.5, py + tile * 0.45, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (theme.decor === 'crystal' && noise > 0.62) {
+    ctx.fillStyle = 'hsla(292, 85%, ' + (58 + 18 * brightness).toFixed(0) + '%, 0.9)';
+    const cx = px + tile * (0.3 + noise * 0.4);
+    const cy = py + tile * 0.62;
+    ctx.beginPath(); // little violet shard growing out of the wall
+    ctx.moveTo(cx, cy - tile * 0.3);
+    ctx.lineTo(cx + tile * 0.11, cy);
+    ctx.lineTo(cx, cy + tile * 0.12);
+    ctx.lineTo(cx - tile * 0.11, cy);
+    ctx.closePath();
+    ctx.fill();
+  } else if (theme.decor === 'drip' && noise > 0.66) {
+    ctx.fillStyle = 'hsla(' + theme.accentHue + ', 70%, 62%, 0.4)';
+    ctx.fillRect(px + tile * (0.3 + noise * 0.35), py + 3, 3, tile * 0.55);
+  }
+}
+
 export function drawMaze(ctx, state, ui) {
   const cam = computeCamera(state);
   const { tile } = cam;
-  const hue = state.config.hue;
+  const theme = state.config.theme;
   const radius = lanternRadius(state);
   ctx.save();
   roundedRect(ctx, BOARD.x, BOARD.y, BOARD.width, BOARD.height, 14);
@@ -136,17 +180,22 @@ export function drawMaze(ctx, state, ui) {
       const cellX = (tx - 1) / 2;
       const cellY = (ty - 1) / 2;
       const dist = Math.hypot(cellX - state.player.x, cellY - state.player.y);
-      const lit = Math.max(0, 1 - dist / (radius + 0.9));
+      const lit = Math.max(0, 1 - dist / (radius + 1.1));
       let brightness;
-      if (info.explored) brightness = 0.44 + lit * 0.8;
-      else if (lit > 0.12) brightness = lit * 0.22; // lantern edge: shapes, no detail
+      // Explored stone stays clearly readable in the level's own colours;
+      // the lantern pool on top is what makes the centre glow.
+      if (info.explored) brightness = 0.66 + lit * 0.72;
+      else if (lit > 0.1) brightness = lit * 0.4; // lantern edge: shapes, no detail
       else continue; // unexplored dark
       const px = BOARD.x + (tx - cam.camX) * tile;
       const py = BOARD.y + (ty - cam.camY) * tile;
       const noise = cellNoise(tx, ty, state.maze.seed);
       if (info.kind === 'floor') {
-        const light = (8 + noise * 4) * brightness + lit * 6;
-        ctx.fillStyle = 'hsl(' + hue + ', 34%, ' + light.toFixed(1) + '%)';
+        // Saturated, darker floor against lighter walls: corridors read
+        // at a glance even at the dim edge of the explored region.
+        const light = (15 + noise * 6) * brightness + lit * 9;
+        ctx.fillStyle = 'hsl(' + theme.floorHue + ', ' + theme.floorSat + '%, ' +
+          Math.min(38, light).toFixed(1) + '%)';
         ctx.fillRect(px, py, tile + 1, tile + 1);
         if (brightness > 0.55) { // worn tile grout + occasional crack
           ctx.strokeStyle = 'rgba(0,0,0,0.20)';
@@ -162,33 +211,31 @@ export function drawMaze(ctx, state, ui) {
           }
         }
       } else {
-        const light = (31 + noise * 10) * brightness + lit * 11;
-        ctx.fillStyle = 'hsl(' + hue + ', 15%, ' + light.toFixed(1) + '%)';
+        const light = (40 + noise * 13) * brightness + lit * 13;
+        ctx.fillStyle = 'hsl(' + theme.wallHue + ', ' + theme.wallSat + '%, ' +
+          Math.min(62, light).toFixed(1) + '%)';
         ctx.fillRect(px, py, tile + 1, tile + 1);
         if (brightness > 0.4) { // bevelled stone block
-          ctx.fillStyle = 'rgba(255,255,255,' + (0.13 * brightness).toFixed(3) + ')';
+          ctx.fillStyle = 'rgba(255,255,255,' + (0.2 * brightness).toFixed(3) + ')';
           ctx.fillRect(px, py, tile, 3);
           ctx.fillRect(px, py, 3, tile);
-          ctx.fillStyle = 'rgba(0,0,0,' + (0.34 * brightness).toFixed(3) + ')';
+          ctx.fillStyle = 'rgba(0,0,0,' + (0.4 * brightness).toFixed(3) + ')';
           ctx.fillRect(px, py + tile - 4, tile, 4);
           ctx.fillRect(px + tile - 4, py, 4, tile);
-          if (noise > 0.68) { // moss creeping over the stone
-            ctx.fillStyle = 'hsla(130, 45%, ' + (30 * brightness + 8).toFixed(0) + '%, 0.55)';
-            ctx.beginPath();
-            ctx.arc(px + tile * (0.25 + noise * 0.5), py + tile * 0.72, tile * 0.2, 0, Math.PI * 2);
-            ctx.fill();
-          }
+          drawWallDecor(ctx, theme, noise, px, py, tile, brightness);
         }
       }
     }
   }
 
   drawTrail(ctx, state);
+  drawChalkMarks(ctx, state);
   drawPickups(ctx, state, ui);
   for (const sentry of state.sentries) drawSentry(ctx, state, sentry, ui);
   drawPlayer(ctx, state, ui);
   drawLanternLight(ctx, state, ui);
   drawDustMotes(ctx, state, ui);
+  drawSentryWarning(ctx, state, ui);
   ctx.restore();
 
   roundedRect(ctx, BOARD.x, BOARD.y, BOARD.width, BOARD.height, 14);
@@ -254,6 +301,93 @@ export function drawTrail(ctx, state) {
   ctx.restore();
 }
 
+// Chalk arrows scratched on the floor: a dashed ring and a bold arrow
+// pointing the way the player travelled, readable in lantern light.
+export function drawChalkMarks(ctx, state) {
+  for (const mark of state.chalkMarks) {
+    if (!isCellVisible(state, mark.cell)) continue;
+    const p = cellScreenPoint(state, mark.cell.x, mark.cell.y);
+    const angle = Math.atan2(mark.dir.dy, mark.dir.dx);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.strokeStyle = 'rgba(255,246,216,0.9)';
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.rotate(angle);
+    ctx.fillStyle = COLORS.chalk;
+    ctx.shadowColor = 'rgba(255,240,190,0.9)';
+    ctx.shadowBlur = 6;
+    ctx.beginPath(); // arrow shaft + head, pointing along travel
+    ctx.moveTo(-11, -3.4);
+    ctx.lineTo(3, -3.4);
+    ctx.lineTo(3, -8.5);
+    ctx.lineTo(13, 0);
+    ctx.lineTo(3, 8.5);
+    ctx.lineTo(3, 3.4);
+    ctx.lineTo(-11, 3.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// Red edge arrow: when a sentry is near, an arrow on the board's edge
+// points at it with a SENTRY NEAR label, even before it enters the light.
+export function drawSentryWarning(ctx, state, ui) {
+  const near = nearestSentry(state);
+  if (!near) return;
+  const playerPoint = cellScreenPoint(state, state.player.x, state.player.y);
+  const sentryPoint = cellScreenPoint(state, near.sentry.x, near.sentry.y);
+  const dx = sentryPoint.x - playerPoint.x;
+  const dy = sentryPoint.y - playerPoint.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const ux = dx / length;
+  const uy = dy / length;
+  // Walk from the player to the inset board edge along that direction.
+  const inset = 34;
+  const minX = BOARD.x + inset;
+  const maxX = BOARD.x + BOARD.width - inset;
+  const minY = BOARD.y + inset;
+  // The bottom edge sits higher so the arrow never hides under the toast.
+  const maxY = BOARD.y + BOARD.height - 96;
+  let t = Infinity;
+  if (ux > 0.001) t = Math.min(t, (maxX - playerPoint.x) / ux);
+  if (ux < -0.001) t = Math.min(t, (minX - playerPoint.x) / ux);
+  if (uy > 0.001) t = Math.min(t, (maxY - playerPoint.y) / uy);
+  if (uy < -0.001) t = Math.min(t, (minY - playerPoint.y) / uy);
+  if (!Number.isFinite(t) || t < 0) t = 0;
+  const ax = playerPoint.x + ux * t;
+  const ay = playerPoint.y + uy * t;
+  const pulse = 0.75 + Math.sin(ui.now * 6) * 0.25;
+  ctx.save();
+  ctx.translate(ax, ay);
+  ctx.rotate(Math.atan2(uy, ux));
+  ctx.fillStyle = 'rgba(255,60,48,' + pulse.toFixed(3) + ')';
+  ctx.shadowColor = COLORS.danger;
+  ctx.shadowBlur = 14;
+  ctx.beginPath(); // chunky warning arrowhead
+  ctx.moveTo(20, 0);
+  ctx.lineTo(-10, -15);
+  ctx.lineTo(-3, 0);
+  ctx.lineTo(-10, 15);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  const labelX = Math.min(Math.max(ax - ux * 58, BOARD.x + 74), BOARD.x + BOARD.width - 74);
+  const labelY = Math.min(Math.max(ay - uy * 58, BOARD.y + 20), BOARD.y + BOARD.height - 82);
+  roundedRect(ctx, labelX - 70, labelY - 14, 140, 28, 9);
+  ctx.fillStyle = 'rgba(52,6,6,0.92)';
+  ctx.fill();
+  ctx.strokeStyle = COLORS.danger;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  text(ctx, '⚠ SENTRY NEAR', labelX, labelY + 1, 15, '#ffb3ab', 'center', 900);
+}
+
 function drawKeyShape(ctx, x, y, scale, filled) {
   ctx.save();
   ctx.translate(x, y);
@@ -281,20 +415,28 @@ export function drawPickups(ctx, state, ui) {
   for (const flask of state.flasks) {
     if (flask.taken || !isCellVisible(state, flask.cell)) continue;
     const p = cellScreenPoint(state, flask.cell.x, flask.cell.y);
-    const glow = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, 30);
-    glow.addColorStop(0, 'rgba(255,179,71,0.5)');
+    const glow = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, 44);
+    glow.addColorStop(0, 'rgba(255,179,71,0.68)');
     glow.addColorStop(1, 'rgba(255,179,71,0)');
     ctx.fillStyle = glow;
-    ctx.fillRect(p.x - 30, p.y - 30, 60, 60);
+    ctx.fillRect(p.x - 44, p.y - 44, 88, 88);
     ctx.fillStyle = '#b96a1e';
-    roundedRect(ctx, p.x - 8, p.y - 6 + bob * 0.4, 16, 20, 5);
+    roundedRect(ctx, p.x - 11, p.y - 8 + bob * 0.4, 22, 27, 6);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(255,226,160,0.9)';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
     ctx.fillStyle = COLORS.oil;
-    roundedRect(ctx, p.x - 8, p.y + 1 + bob * 0.4, 16, 13, 5);
+    roundedRect(ctx, p.x - 11, p.y + 2 + bob * 0.4, 22, 17, 6);
     ctx.fill();
+    ctx.fillStyle = '#fff3d0';
+    ctx.fillRect(p.x - 7, p.y - 4 + bob * 0.4, 4, 18); // glass highlight
     ctx.fillStyle = '#7a4a16';
-    ctx.fillRect(p.x - 4, p.y - 13 + bob * 0.4, 8, 8);
-    text(ctx, 'OIL', p.x, p.y + 25, 11, COLORS.oil, 'center', 800);
+    ctx.fillRect(p.x - 5, p.y - 17 + bob * 0.4, 10, 10);
+    roundedRect(ctx, p.x - 19, p.y + 22, 38, 19, 6);
+    ctx.fillStyle = 'rgba(42,24,4,0.9)';
+    ctx.fill();
+    text(ctx, 'OIL', p.x, p.y + 32, 12.5, COLORS.oil, 'center', 900);
   }
   // The brass key.
   if (!state.keyTaken && isCellVisible(state, state.key)) {
@@ -318,12 +460,27 @@ export function drawPickups(ctx, state, ui) {
   if (isCellVisible(state, state.exit)) {
     const p = cellScreenPoint(state, state.exit.x, state.exit.y);
     const pulse = 0.75 + Math.sin(ui.now * 3.2) * 0.25;
-    const glow = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, 64);
-    glow.addColorStop(0, 'rgba(125,255,176,' + (0.55 * pulse).toFixed(3) + ')');
+    const glow = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, 92);
+    glow.addColorStop(0, 'rgba(125,255,176,' + (0.72 * pulse).toFixed(3) + ')');
     glow.addColorStop(1, 'rgba(125,255,176,0)');
     ctx.fillStyle = glow;
-    ctx.fillRect(p.x - 64, p.y - 64, 128, 128);
-    ctx.fillStyle = '#173d2a';
+    ctx.fillRect(p.x - 92, p.y - 92, 184, 184);
+    // Slowly turning rays of green light spilling from the doorway.
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(ui.now * 0.35);
+    ctx.fillStyle = 'rgba(125,255,176,' + (0.16 * pulse).toFixed(3) + ')';
+    for (let i = 0; i < 8; i++) {
+      ctx.rotate(Math.PI / 4);
+      ctx.beginPath();
+      ctx.moveTo(14, -5);
+      ctx.lineTo(74, 0);
+      ctx.lineTo(14, 5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.fillStyle = '#1e6b45';
     ctx.beginPath(); // arched stone doorway, flat threshold
     ctx.moveTo(p.x - 20, p.y + 27);
     ctx.lineTo(p.x - 20, p.y - 8);
@@ -383,11 +540,12 @@ export function drawSentry(ctx, state, sentry, ui) {
   const sway = Math.sin(ui.now * 2.2 + sentry.home.x) * 2;
   ctx.save();
   ctx.translate(p.x + sway, p.y);
-  const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 38);
-  glow.addColorStop(0, 'rgba(120,60,180,0.4)');
-  glow.addColorStop(1, 'rgba(120,60,180,0)');
+  ctx.scale(1.22, 1.22);
+  const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 46);
+  glow.addColorStop(0, 'rgba(150,70,220,0.55)');
+  glow.addColorStop(1, 'rgba(150,70,220,0)');
   ctx.fillStyle = glow;
-  ctx.fillRect(-38, -38, 76, 76);
+  ctx.fillRect(-46, -46, 92, 92);
   ctx.fillStyle = 'rgba(8,6,18,0.96)';
   ctx.beginPath(); // tattered shadow cloak
   ctx.moveTo(0, -26);
@@ -399,8 +557,8 @@ export function drawSentry(ctx, state, sentry, ui) {
   ctx.lineTo(-17, 23);
   ctx.quadraticCurveTo(-20, -16, 0, -26);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(160,110,255,0.65)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(196,150,255,0.95)';
+  ctx.lineWidth = 2.6;
   ctx.stroke();
   ctx.fillStyle = COLORS.danger; // two red eyes in the dark
   ctx.shadowColor = COLORS.danger;
@@ -410,7 +568,13 @@ export function drawSentry(ctx, state, sentry, ui) {
   ctx.arc(6, -9, 3.2, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
-  text(ctx, 'SENTRY', p.x, p.y - 38, 11, '#c9a6ff', 'center', 900);
+  roundedRect(ctx, p.x - 34, p.y - 52, 68, 20, 7);
+  ctx.fillStyle = 'rgba(24,8,40,0.92)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(196,150,255,0.8)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  text(ctx, 'SENTRY', p.x, p.y - 41, 12, '#d9bcff', 'center', 900);
 }
 
 export function drawPlayer(ctx, state, ui) {
@@ -420,7 +584,7 @@ export function drawPlayer(ctx, state, ui) {
   const face = state.player.facing || 1;
   ctx.save();
   ctx.translate(p.x, p.y - bob);
-  ctx.scale(1.22, 1.22);
+  ctx.scale(1.42, 1.42);
   ctx.fillStyle = 'rgba(0,0,0,0.4)';
   ctx.beginPath();
   ctx.ellipse(0, 24 + bob, 16, 5, 0, 0, Math.PI * 2);
@@ -433,6 +597,9 @@ export function drawPlayer(ctx, state, ui) {
   ctx.quadraticCurveTo(0, 22, -15, 14);
   ctx.quadraticCurveTo(-17, -16, 0, -24);
   ctx.fill();
+  ctx.strokeStyle = 'rgba(255,240,200,0.9)'; // pale outline: the hero pops
+  ctx.lineWidth = 2;
+  ctx.stroke();
   ctx.fillStyle = '#2aa198';
   ctx.beginPath();
   ctx.arc(0, -13, 12, Math.PI, 0);
@@ -481,19 +648,38 @@ export function drawLanternLight(ctx, state, ui) {
   const { tile } = state.camera;
   const flicker = 1 + Math.sin(ui.now * 7.3) * 0.02 + Math.sin(ui.now * 13.7) * 0.015;
   const radiusPx = (lanternRadius(state) * 2 + 1) * tile * flicker;
-  const warm = ctx.createRadialGradient(p.x, p.y, 10, p.x, p.y, radiusPx);
-  warm.addColorStop(0, 'rgba(255,196,96,0.20)');
-  warm.addColorStop(0.55, 'rgba(255,160,60,0.07)');
+  // A big, warm pool of lantern light with a long soft falloff.
+  const warm = ctx.createRadialGradient(p.x, p.y, 10, p.x, p.y, radiusPx * 1.18);
+  warm.addColorStop(0, 'rgba(255,205,110,0.34)');
+  warm.addColorStop(0.45, 'rgba(255,170,70,0.16)');
+  warm.addColorStop(0.8, 'rgba(255,150,50,0.05)');
   warm.addColorStop(1, 'rgba(255,140,40,0)');
   ctx.fillStyle = warm;
   ctx.fillRect(BOARD.x, BOARD.y, BOARD.width, BOARD.height);
   // Darkness closes in beyond the light; an empty lantern pulses.
-  const dark = ctx.createRadialGradient(p.x, p.y, radiusPx * 0.45, p.x, p.y, radiusPx * 1.55);
+  const dark = ctx.createRadialGradient(p.x, p.y, radiusPx * 0.58, p.x, p.y, radiusPx * 1.7);
   const pulse = state.oil <= 0 ? 0.16 + Math.sin(ui.now * 4.5) * 0.1 : 0;
   dark.addColorStop(0, 'rgba(2,6,10,' + pulse.toFixed(3) + ')');
-  dark.addColorStop(1, 'rgba(2,6,10,0.62)');
+  dark.addColorStop(1, 'rgba(2,6,10,0.46)');
   ctx.fillStyle = dark;
   ctx.fillRect(BOARD.x, BOARD.y, BOARD.width, BOARD.height);
+  // A burning flare: white-gold burst plus an expanding reveal ring.
+  if (state.flareFor > 0) {
+    const age = TUNING.flareLightSeconds - state.flareFor;
+    const strength = Math.min(1, state.flareFor / 1.4);
+    const flareRadius = (TUNING.flareRevealRadiusCells * 2 + 1) * tile;
+    const burst = ctx.createRadialGradient(p.x, p.y, 8, p.x, p.y, flareRadius);
+    burst.addColorStop(0, 'rgba(255,246,210,' + (0.27 * strength).toFixed(3) + ')');
+    burst.addColorStop(0.6, 'rgba(255,190,90,' + (0.12 * strength).toFixed(3) + ')');
+    burst.addColorStop(1, 'rgba(255,160,60,0)');
+    ctx.fillStyle = burst;
+    ctx.fillRect(BOARD.x, BOARD.y, BOARD.width, BOARD.height);
+    ctx.strokeStyle = 'rgba(255,230,160,' + (0.55 * strength).toFixed(3) + ')';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, Math.min(flareRadius, 40 + age * flareRadius * 0.55), 0, Math.PI * 2);
+    ctx.stroke();
+  }
 }
 
 function drawDustMotes(ctx, state, ui) {
@@ -527,7 +713,10 @@ export function drawMinimap(ctx, state, ui) {
     for (let tx = 0; tx < tiles; tx++) {
       const info = tileKind(state, tx, ty);
       if (!info.explored) continue;
-      ctx.fillStyle = info.kind === 'wall' ? '#3d5a5e' : '#8fd0b8';
+      const theme = state.config.theme;
+      ctx.fillStyle = info.kind === 'wall'
+        ? 'hsl(' + theme.wallHue + ', ' + theme.wallSat + '%, 34%)'
+        : 'hsl(' + theme.floorHue + ', 58%, 64%)';
       ctx.fillRect(boxX + tx * scale, boxY + ty * scale, Math.ceil(scale), Math.ceil(scale));
     }
   }
@@ -543,6 +732,26 @@ export function drawMinimap(ctx, state, ui) {
     x: boxX + (cell.x * 2 + 1.5) * scale,
     y: boxY + (cell.y * 2 + 1.5) * scale,
   });
+  // Chalk marks show on the map as pale arrows, same as on the floor.
+  for (const mark of state.chalkMarks) {
+    const p = mapPoint(mark.cell);
+    const angle = Math.atan2(mark.dir.dy, mark.dir.dx);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(angle);
+    ctx.fillStyle = COLORS.chalk;
+    ctx.strokeStyle = 'rgba(90,70,20,0.85)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(6, 0);
+    ctx.lineTo(-4, -4);
+    ctx.lineTo(-1.5, 0);
+    ctx.lineTo(-4, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
   state.flasks.forEach((flask, i) => {
     if (flask.taken || !state.seenPickups.has('flask' + i)) return;
     const p = mapPoint(flask.cell);
@@ -602,12 +811,17 @@ export function drawMinimap(ctx, state, ui) {
   const exitLine = state.seenPickups.has('exit')
     ? (state.hasKey ? '→  Reach the glowing EXIT door!' : '○  Exit found — it needs the key')
     : '○  Exit door: not found yet (?)';
-  text(ctx, keyLine, PANEL.x + 22, objY + 27, 16.5, state.hasKey ? COLORS.exitGlow : COLORS.ink, 'left', 700);
-  text(ctx, exitLine, PANEL.x + 22, objY + 53, 16.5, state.hasKey && state.seenPickups.has('exit') ? COLORS.exitGlow : COLORS.ink, 'left', 700);
-  const legendY = objY + 88;
+  text(ctx, keyLine, PANEL.x + 22, objY + 26, 16.5, state.hasKey ? COLORS.exitGlow : COLORS.ink, 'left', 700);
+  text(ctx, exitLine, PANEL.x + 22, objY + 50, 16.5, state.hasKey && state.seenPickups.has('exit') ? COLORS.exitGlow : COLORS.ink, 'left', 700);
+  // The two route tools, always in view while playing.
+  text(ctx, '🔥 F Flare −' + TUNING.flareOilCost + '% oil — reveal a wide circle',
+    PANEL.x + 22, objY + 78, 15.5, COLORS.oil, 'left', 800);
+  text(ctx, '✎ C  Chalk ×' + state.chalkLeft + ' — mark the corridor',
+    PANEL.x + 22, objY + 102, 15.5, COLORS.chalk, 'left', 800);
+  const legendY = objY + 128;
   text(ctx, '● oil flask   ● sentry (spills oil!)', PANEL.x + 22, legendY, 14.5, COLORS.dimInk, 'left', 600);
-  text(ctx, 'WASD / arrows walk · click a lit cell to route', PANEL.x + 22, legendY + 24, 14.5, COLORS.dimInk, 'left', 600);
-  text(ctx, 'P pause · R restart · M mute' + (ui.muted ? ' (muted)' : ''), PANEL.x + 22, legendY + 47, 14.5, COLORS.dimInk, 'left', 600);
+  text(ctx, 'WASD / arrows walk · click a lit cell to route', PANEL.x + 22, legendY + 23, 14.5, COLORS.dimInk, 'left', 600);
+  text(ctx, 'P pause · R restart · M mute' + (ui.muted ? ' (muted)' : ''), PANEL.x + 22, legendY + 46, 14.5, COLORS.dimInk, 'left', 600);
 }
 
 export function drawHud(ctx, state, ui) {
@@ -615,8 +829,10 @@ export function drawHud(ctx, state, ui) {
   ctx.fillRect(0, 0, VIEW.width, VIEW.hudHeight);
   ctx.fillStyle = COLORS.panelEdge;
   ctx.fillRect(0, VIEW.hudHeight - 1.5, VIEW.width, 1.5);
-  text(ctx, '🏮 LANTERN DEEP', 22, 33, 24, COLORS.gold, 'left', 900);
-  text(ctx, 'Level ' + (state.levelIndex + 1) + ' · ' + state.config.name, 268, 33, 19, COLORS.ink, 'left', 700);
+  text(ctx, '🏮 LANTERN DEEP', 22, 26, 24, COLORS.gold, 'left', 900);
+  text(ctx, 'Level ' + (state.levelIndex + 1) + ' · ' + state.config.name, 268, 26, 19, COLORS.ink, 'left', 700);
+  text(ctx, 'F Flare −' + TUNING.flareOilCost + '% oil   ·   Chalk ×' + state.chalkLeft + ' (C)',
+    268, 53, 15, COLORS.oil, 'left', 800);
   text(ctx, '⏱ ' + formatTime(state.time), 560, 33, 27, '#ffffff', 'left', 900);
   text(ctx, 'Steps ' + state.steps, 716, 33, 19, COLORS.ink, 'left', 700);
   // Oil gauge.
@@ -666,25 +882,33 @@ function drawTitle(ctx, state, ui) {
     'Explore: your map fills in as you walk.',
     'Find the brass key, then reach the glowing exit door.',
     'Lantern oil burns down — detour to oil flasks or walk dark.',
+    'Burn a flare (F, −12% oil) to reveal a wide circle of map.',
+    'Leave chalk arrows (C) so junctions never fool you twice.',
     'Shadow sentries spill your oil. Every wrong turn costs time.',
   ];
-  lines.forEach((line, i) => text(ctx, '•  ' + line, 84, 228 + i * 33, 19, COLORS.dimInk, 'left', 600));
-  text(ctx, 'WASD / arrow keys walk  ·  click a lit cell to auto-route', 84, 386, 18, COLORS.ink, 'left', 700);
-  text(ctx, 'P pause  ·  R restart  ·  M mute', 84, 416, 18, COLORS.ink, 'left', 700);
-  drawButton(ctx, ui, 84, 452, 300, 58, '▶  Start Level 1', 'level0', true);
-  drawButton(ctx, ui, 404, 452, 300, 58, '∞  Endless (seed ' + ui.endlessSeed + ')', 'endless', false);
+  lines.forEach((line, i) => text(ctx, '•  ' + line, 84, 222 + i * 30, 18.5, COLORS.dimInk, 'left', 600));
+  text(ctx, 'WASD / arrow keys walk  ·  click a lit cell to auto-route', 84, 414, 18, COLORS.ink, 'left', 700);
+  text(ctx, 'F flare  ·  C chalk  ·  P pause  ·  R restart  ·  M mute', 84, 440, 18, COLORS.ink, 'left', 700);
+  drawButton(ctx, ui, 84, 468, 300, 56, '▶  Start Level 1', 'level0', true);
+  drawButton(ctx, ui, 404, 468, 300, 56, '∞  Endless (seed ' + ui.endlessSeed + ')', 'endless', false);
   text(ctx, 'Timed runs · star ratings · best times saved on this device', 84, 548, 16, COLORS.dimInk, 'left', 600);
   text(ctx, 'Five depths below. The last one bites.', 84, 578, 16, COLORS.dimInk, 'left', 600);
   // Level select column.
   panelBox(ctx, 778, 52, 446, 616);
-  text(ctx, 'CHOOSE YOUR DEPTH', 1001, 94, 20, COLORS.gold, 'center', 900);
+  text(ctx, 'CHOOSE YOUR DEPTH', 1001, 88, 20, COLORS.gold, 'center', 900);
+  const totalStars = LEVELS.reduce((sum, _level, i) => sum + (ui.stars[i] || 0), 0);
+  text(ctx, '★ Campaign stars  ' + totalStars + ' / ' + (LEVELS.length * 3),
+    1001, 116, 17, COLORS.gold, 'center', 800);
   LEVELS.forEach((level, i) => {
-    const y = 124 + i * 92;
+    const y = 136 + i * 88;
     const best = ui.bestTimes[i];
-    drawButton(ctx, ui, 806, y, 390, 78, '', 'level' + i, i === ui.selectedLevel);
+    const earned = ui.stars[i] || 0;
+    drawButton(ctx, ui, 806, y, 390, 76, '', 'level' + i, i === ui.selectedLevel);
     const ink = i === ui.selectedLevel ? '#2a1d05' : COLORS.ink;
     const sub = i === ui.selectedLevel ? 'rgba(42,29,5,0.75)' : COLORS.dimInk;
-    text(ctx, (i + 1) + '. ' + level.name, 830, y + 27, 21, ink, 'left', 900);
+    text(ctx, (i + 1) + '. ' + level.name, 830, y + 26, 21, ink, 'left', 900);
+    text(ctx, '★'.repeat(earned) + '☆'.repeat(3 - earned), 1172, y + 26, 20,
+      earned > 0 ? (i === ui.selectedLevel ? '#7a4d00' : COLORS.gold) : sub, 'right', 900);
     text(ctx, level.size + '×' + level.size + ' · ' + level.sentries + (level.sentries === 1 ? ' sentry' : ' sentries') +
       ' · par ' + formatTime(level.parSeconds).slice(0, 5) + (best ? ' · best ' + formatTime(best).slice(0, 5) : ''),
       830, y + 56, 15.5, sub, 'left', 600);
@@ -709,12 +933,13 @@ function drawFinish(ctx, state, ui) {
     ['Oil remaining', Math.round(state.oil) + '%'],
     ['Sentry hits', String(state.sentryHits)],
     ['Explored', Math.round(exploredFraction(state) * 100) + '% of the maze'],
+    ['Flares burned · chalk marks', state.flaresUsed + ' · ' + state.chalkMarks.length],
     ['Score', computeScore(state).toLocaleString('en-US')],
     ['Best time', best ? formatTime(best) : formatTime(state.time)],
   ];
   rows.forEach((row, i) => {
-    text(ctx, row[0], 440, 322 + i * 33, 19, COLORS.dimInk, 'left', 600);
-    text(ctx, row[1], 840, 322 + i * 33, 19, '#ffffff', 'right', 800);
+    text(ctx, row[0], 440, 318 + i * 30, 19, COLORS.dimInk, 'left', 600);
+    text(ctx, row[1], 840, 318 + i * 30, 19, '#ffffff', 'right', 800);
   });
   drawButton(ctx, ui, 392, 552, 190, 50, 'Next Level ▶', 'next', true);
   drawButton(ctx, ui, 598, 552, 150, 50, 'Replay', 'replay', false);

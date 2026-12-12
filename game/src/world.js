@@ -22,7 +22,16 @@ export function createLevelState(levelIndex, seed) {
     key: placement.key,
     flasks: placeOilFlasks(maze, start, placement, config.flasks, random),
     sentries: spawnSentries(maze, start, placement, config.sentries, random),
-    player: { cell: start, x: start.x, y: start.y, target: null, path: [], facing: 1 },
+    player: {
+      cell: start, x: start.x, y: start.y, target: null, path: [],
+      facing: 1, lastDir: { dx: 1, dy: 0 },
+    },
+    // Route tools: chalk stock for this level, marks on the floor, and
+    // the flare's fading burst of light after it is burned.
+    chalkLeft: config.chalk,
+    chalkMarks: [],
+    flareFor: 0,
+    flaresUsed: 0,
     explored: new Set(),
     seenPickups: new Set(),
     trail: [cellIndex(maze, start.x, start.y)],
@@ -157,6 +166,50 @@ export function noteSeenPickups(state) {
   state.flasks.forEach((flask, i) => {
     if (seen(flask.cell)) state.seenPickups.add('flask' + i);
   });
+}
+
+// Burn 12% of the lantern's oil as a flare: a wide circle of the maze is
+// revealed on the map for good, and the burst lights the board for a few
+// seconds. Knowing where the key corridor bends is worth the oil — or not.
+export function useFlare(state) {
+  if (state.oil < TUNING.flareOilCost) return 'no-oil';
+  state.oil -= TUNING.flareOilCost;
+  state.flareFor = TUNING.flareLightSeconds;
+  state.flaresUsed++;
+  revealAroundCell(state, state.player.cell, TUNING.flareRevealRadiusCells);
+  return 'lit';
+}
+
+// Drop a chalk arrow on the player's cell, pointing the way they are
+// travelling. Stock is limited per level; pressing again on a marked
+// cell picks the chalk back up, so marks can be moved, not wasted.
+export function dropChalk(state) {
+  const cell = state.player.cell;
+  const existing = state.chalkMarks.findIndex((mark) => mark.cell === cell);
+  if (existing >= 0) {
+    state.chalkMarks.splice(existing, 1);
+    state.chalkLeft++;
+    return 'picked-up';
+  }
+  if (state.chalkLeft <= 0) return 'empty';
+  state.chalkLeft--;
+  state.chalkMarks.push({ cell, dir: { ...state.player.lastDir } });
+  return 'marked';
+}
+
+// The closest sentry close enough to warn about, or null. Render turns
+// this into the red edge arrow; the rule for "near" lives here.
+export function nearestSentry(state) {
+  let best = null;
+  let bestDistance = TUNING.sentryWarningRadiusCells;
+  for (const sentry of state.sentries) {
+    const distance = Math.hypot(sentry.x - state.player.x, sentry.y - state.player.y);
+    if (distance <= bestDistance) {
+      best = sentry;
+      bestDistance = distance;
+    }
+  }
+  return best ? { sentry: best, distance: bestDistance } : null;
 }
 
 export function exploredFraction(state) {

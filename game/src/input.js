@@ -1,5 +1,6 @@
 // Input: held WASD / arrow keys for step-by-step walking, click a revealed
-// cell to auto-walk there (A*), plus one-shot actions (pause, restart, mute).
+// cell to auto-walk there (A*), plus one-shot actions (flare, chalk,
+// pause, restart, mute).
 // The game loop polls this module; nothing here knows about screens.
 
 const KEY_DIRECTIONS = {
@@ -19,7 +20,9 @@ export function bindKeyboard(handlers) {
       return;
     }
     if (event.repeat) return;
-    if (event.code === 'KeyP' || event.code === 'Escape') handlers.onPause();
+    if (event.code === 'KeyF') handlers.onFlare();
+    else if (event.code === 'KeyC') handlers.onChalk();
+    else if (event.code === 'KeyP' || event.code === 'Escape') handlers.onPause();
     else if (event.code === 'KeyR') handlers.onRestart();
     else if (event.code === 'KeyM') handlers.onMute();
     else if (event.code === 'Enter' || event.code === 'Space') handlers.onConfirm();
