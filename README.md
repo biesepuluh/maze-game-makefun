@@ -23,9 +23,19 @@ steps, and oil.
   shrinks to a pulse and the map stops growing.
 - **Avoid shadow sentries** (level 2+) — they patrol fixed routes, and a touch
   spills 25% of your oil, adds an 8-second penalty, and throws you back a cell.
+  A red **SENTRY NEAR** arrow on the board's edge points at the closest one
+  before it slips into your light.
+- **Burn a flare** (`F`, −12% oil) — a burst of light that permanently reveals
+  a wide circle of maze on your map. Trade oil now for knowing which way the
+  key corridor bends, or save it and explore blind.
+- **Leave chalk arrows** (`C`) — mark a corridor with a chalk arrow pointing
+  the way you travelled, shown on the floor and the minimap. Stock is limited
+  per level (6–12); press `C` on an old mark to pick the chalk back up and
+  move it.
 - **Race the clock** — score falls with time, steps, and penalties, and rises
   with leftover oil. Finish under par with no sentry hits for three stars.
-  Best times per level are saved on your device.
+  Best times and campaign stars per level are saved on your device and shown
+  on the title screen (★ per level, 15 to collect).
 
 ## Controls
 
@@ -33,6 +43,8 @@ steps, and oil.
 | --- | --- |
 | `WASD` / arrow keys (hold) | Walk cell to cell |
 | Click a lit / explored cell | Auto-route there (A* pathfinding, route flashes) |
+| `F` | Burn a flare (−12% oil, reveals a wide circle on the map) |
+| `C` | Drop / reclaim a chalk arrow mark (limited stock) |
 | `P` / `Esc` | Pause |
 | `R` | Restart level |
 | `M` | Mute |
@@ -40,9 +52,11 @@ steps, and oil.
 
 ## Levels
 
-Five seeded campaign depths — The Damp Entry (15×15), Moss Galleries (19×19),
-The Sunken Vault (23×23), Ember Descent (27×27), Heart of the Deep (31×31) —
-with more loops, flasks, and sentries the deeper you go, plus an **Endless**
+Five seeded campaign depths — The Damp Entry (15×15, teal and dripping),
+Moss Galleries (19×19, bright moss), The Sunken Vault (23×23, deep blue),
+Ember Descent (27×27, orange ember seams in the stone), Heart of the Deep
+(31×31, violet crystal) — each with its own palette, more loops, flasks,
+chalk, and sentries the deeper you go, plus an **Endless**
 mode that keeps growing from a shareable seed. Mazes are carved with a
 recursive backtracker and extra loop walls, so alternate routes make oil
 detours and sentry dodges real decisions.
