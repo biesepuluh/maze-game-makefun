@@ -1,0 +1,190 @@
+// Level state and rules: where the key, locked exit, oil flasks and shadow
+// sentries go, what the lantern reveals, and how a run is scored.
+// No drawing here — render.js only reads this state.
+import { TUNING, levelConfig } from './config.js';
+import { generateMaze, findPathAStar, solveDistance, cellIndex, cellAt, isDeadEnd } from './maze.js';
+import { makeSeededRandom, shuffled } from './random.js';
+
+export function createLevelState(levelIndex, seed) {
+  const config = levelConfig(levelIndex);
+  const mazeSeed = seed * 100003 + levelIndex * 7919 + 17;
+  const maze = generateMaze(config.size, config.size, mazeSeed, config.loops);
+  const random = makeSeededRandom(mazeSeed ^ 0x9e3779b9);
+  const start = cellAt(maze, 0, maze.height - 1);
+  const placement = placeKeyAndDoor(maze, start, random);
+  const state = {
+    levelIndex,
+    config,
+    seed,
+    maze,
+    start,
+    exit: placement.exit,
+    key: placement.key,
+    flasks: placeOilFlasks(maze, start, placement, config.flasks, random),
+    sentries: spawnSentries(maze, start, placement, config.sentries, random),
+    player: { cell: start, x: start.x, y: start.y, target: null, path: [], facing: 1 },
+    explored: new Set(),
+    seenPickups: new Set(),
+    trail: [cellIndex(maze, start.x, start.y)],
+    trailSet: new Set([cellIndex(maze, start.x, start.y)]),
+    hasKey: false,
+    keyTaken: false,
+    oil: 100,
+    time: 0,
+    steps: 0,
+    penaltySeconds: 0,
+    sentryHits: 0,
+    invulnerableFor: 0,
+    toast: '',
+    toastFor: 0,
+    routeFlash: [],
+    routeFlashFor: 0,
+    finished: false,
+    demoFrozen: false,
+  };
+  revealAroundPlayer(state);
+  return state;
+}
+
+// Exit = far from the start. Key = a real detour: far from the start and not
+// on the doorstep of the exit, dead ends preferred so finding it feels earned.
+export function placeKeyAndDoor(maze, start, random) {
+  const fromStart = solveDistance(maze, start);
+  let exit = start;
+  let bestExitScore = -1;
+  for (const cell of maze.cells) {
+    const d = fromStart[cellIndex(maze, cell.x, cell.y)];
+    const score = d + (isDeadEnd(maze, cell) ? 6 : 0) + random() * 4;
+    if (score > bestExitScore) {
+      bestExitScore = score;
+      exit = cell;
+    }
+  }
+  const fromExit = solveDistance(maze, exit);
+  let key = start;
+  let bestKeyScore = -1;
+  for (const cell of maze.cells) {
+    if (cell === exit || cell === start) continue;
+    const dStart = fromStart[cellIndex(maze, cell.x, cell.y)];
+    const dExit = fromExit[cellIndex(maze, cell.x, cell.y)];
+    if (dExit < 7) continue; // the key is a journey, not a doormat
+    const detour = dStart + dExit;
+    const score = detour + (isDeadEnd(maze, cell) ? 14 : 0) + random() * 10;
+    if (score > bestKeyScore) {
+      bestKeyScore = score;
+      key = cell;
+    }
+  }
+  return { exit, key };
+}
+
+// Oil flasks sit off the direct line: refuelling is a route decision,
+// trading timer seconds now against a bright lantern later.
+export function placeOilFlasks(maze, start, placement, count, random) {
+  const fromStart = solveDistance(maze, start);
+  const taken = new Set([
+    cellIndex(maze, start.x, start.y),
+    cellIndex(maze, placement.exit.x, placement.exit.y),
+    cellIndex(maze, placement.key.x, placement.key.y),
+  ]);
+  const candidates = shuffled(random, maze.cells.filter((cell) => {
+    const d = fromStart[cellIndex(maze, cell.x, cell.y)];
+    return d >= 6 && !taken.has(cellIndex(maze, cell.x, cell.y));
+  }));
+  const flasks = [];
+  for (const cell of candidates) {
+    if (flasks.length >= count) break;
+    if (flasks.some((f) => Math.abs(f.cell.x - cell.x) + Math.abs(f.cell.y - cell.y) < 5)) continue;
+    flasks.push({ cell, taken: false });
+  }
+  return flasks;
+}
+
+// Shadow sentries patrol a fixed A* route between two distant cells.
+// Touching one spills lantern oil and costs time — wrong turns have a price.
+export function spawnSentries(maze, start, placement, count, random) {
+  const fromStart = solveDistance(maze, start);
+  const sentries = [];
+  const candidates = shuffled(random, maze.cells.filter((cell) =>
+    fromStart[cellIndex(maze, cell.x, cell.y)] >= 9 &&
+    cell !== placement.exit && cell !== placement.key));
+  for (const home of candidates) {
+    if (sentries.length >= count) break;
+    if (sentries.some((s) => Math.abs(s.home.x - home.x) + Math.abs(s.home.y - home.y) < 7)) continue;
+    const far = candidates.find((cell) =>
+      Math.abs(cell.x - home.x) + Math.abs(cell.y - home.y) >= 8 &&
+      findPathAStar(maze, home, cell).length >= 8);
+    if (!far) continue;
+    const route = [home, ...findPathAStar(maze, home, far)];
+    sentries.push({
+      home, route, routeAt: 0, direction: 1,
+      x: home.x, y: home.y, speed: TUNING.sentryCellsPerSecond * (0.9 + random() * 0.35),
+    });
+  }
+  return sentries;
+}
+
+export function lanternRadius(state) {
+  return state.oil > 0 ? TUNING.lanternRadiusCells : TUNING.darkRadiusCells;
+}
+
+// Explored cells stay dimly known forever (the minimap fills in);
+// only the lantern's current radius is bright.
+export function revealAroundPlayer(state) {
+  revealAroundCell(state, state.player.cell, TUNING.revealRadiusCells);
+}
+
+export function revealAroundCell(state, centre, radius) {
+  const r = Math.ceil(radius);
+  for (let y = centre.y - r; y <= centre.y + r; y++) {
+    for (let x = centre.x - r; x <= centre.x + r; x++) {
+      const cell = cellAt(state.maze, x, y);
+      if (!cell) continue;
+      const dx = x - centre.x;
+      const dy = y - centre.y;
+      if (dx * dx + dy * dy <= radius * radius) {
+        state.explored.add(cellIndex(state.maze, x, y));
+      }
+    }
+  }
+  noteSeenPickups(state);
+}
+
+export function noteSeenPickups(state) {
+  const seen = (cell) => state.explored.has(cellIndex(state.maze, cell.x, cell.y));
+  if (seen(state.key)) state.seenPickups.add('key');
+  if (seen(state.exit)) state.seenPickups.add('exit');
+  state.flasks.forEach((flask, i) => {
+    if (seen(flask.cell)) state.seenPickups.add('flask' + i);
+  });
+}
+
+export function exploredFraction(state) {
+  return state.explored.size / state.maze.cells.length;
+}
+
+export function computeScore(state) {
+  const raw = TUNING.scoreBase
+    - Math.floor(state.time) * 12
+    - state.steps * 4
+    - state.penaltySeconds * 30
+    + Math.round(state.oil) * 18
+    + (state.hasKey ? 600 : 0);
+  return Math.max(0, raw);
+}
+
+export function starRating(state) {
+  const par = state.config.parSeconds;
+  if (state.time <= par && state.sentryHits === 0) return 3;
+  if (state.time <= par * 1.6) return 2;
+  return 1;
+}
+
+export function formatTime(seconds) {
+  const safe = Math.max(0, seconds);
+  const minutes = Math.floor(safe / 60);
+  const rest = safe - minutes * 60;
+  const whole = Math.floor(rest);
+  const tenth = Math.floor((rest - whole) * 10);
+  return String(minutes).padStart(2, '0') + ':' + String(whole).padStart(2, '0') + '.' + tenth;
+}
