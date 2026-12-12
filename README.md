@@ -1,0 +1,82 @@
+# 🏮 Lantern Deep
+
+[![make.fun · best-maze-game-20261212-1200](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/bounty/best-maze-game-20261212-1200?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
+[![rank](https://make.fun/badge/best-maze-game-20261212-1200/biesepuluh/maze-game-makefun/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
+[![reward](https://make.fun/badge/best-maze-game-20261212-1200/biesepuluh/maze-game-makefun/reward.svg)](https://make.fun/bounty/best-maze-game-20261212-1200?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
+
+**A dark maze, one lantern, a locked way out.** An entry for the make.fun bounty
+[Make the best maze game](https://make.fun/bounty/best-maze-game-20261212-1200).
+
+You wake at the bottom of a stone maze with a brass key somewhere in the dark, a
+locked exit door leaking green light, and a lantern that is always burning down.
+Every corridor you walk is drawn onto your map; every wrong turn costs seconds,
+steps, and oil.
+
+## How to play
+
+- **Explore** — the maze is procedural and seeded; your fog-of-war minimap fills
+  in permanently as you walk, with your route left as an amber breadcrumb trail.
+- **Find the brass key**, then reach the glowing **EXIT** door. The door is
+  padlocked until the key turns, and both are marked on your map once seen.
+- **Mind the oil** — the lantern drains constantly. Detour to amber oil flasks
+  to refill, or take the dark shortcut and walk nearly blind: at 0% the light
+  shrinks to a pulse and the map stops growing.
+- **Avoid shadow sentries** (level 2+) — they patrol fixed routes, and a touch
+  spills 25% of your oil, adds an 8-second penalty, and throws you back a cell.
+- **Race the clock** — score falls with time, steps, and penalties, and rises
+  with leftover oil. Finish under par with no sentry hits for three stars.
+  Best times per level are saved on your device.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| `WASD` / arrow keys (hold) | Walk cell to cell |
+| Click a lit / explored cell | Auto-route there (A* pathfinding, route flashes) |
+| `P` / `Esc` | Pause |
+| `R` | Restart level |
+| `M` | Mute |
+| `Enter` | Start / next level |
+
+## Levels
+
+Five seeded campaign depths — The Damp Entry (15×15), Moss Galleries (19×19),
+The Sunken Vault (23×23), Ember Descent (27×27), Heart of the Deep (31×31) —
+with more loops, flasks, and sentries the deeper you go, plus an **Endless**
+mode that keeps growing from a shareable seed. Mazes are carved with a
+recursive backtracker and extra loop walls, so alternate routes make oil
+detours and sentry dodges real decisions.
+
+## Run it
+
+No build step, no dependencies, no network: open `game/index.html` in a
+browser, or serve it locally:
+
+```sh
+node serve.ts   # then open http://localhost:8080
+```
+
+Screenshot scenes are deterministic: `?shot=cover|title|key|finish&seed=7`
+(see `shots.json`). Sound is procedural WebAudio (steps, key, flask, door,
+sentry hit, finish fanfare, dripping-cave ambience) and starts on first input.
+
+## Layout
+
+```
+game/index.html      page shell (canvas + status line)
+game/styles.css      page styling
+game/src/config.js   levels, palette, tuning constants
+game/src/random.js   seeded RNG (mulberry32) and cell noise
+game/src/maze.js     maze generation, loop carving, A*, BFS distances
+game/src/world.js    level state: key/door/flask/sentry placement, fog, score
+game/src/render.js   stone maze, lantern light, minimap, HUD, screens
+game/src/input.js    keyboard walking and click-to-route
+game/src/audio.js    procedural WebAudio sound bank
+game/src/main.js     game loop, movement rules, screenshot scenes
+main.ts              make.fun entry hand-in (copies game/ + screenshots/, writes dossier)
+vendor/makefun-game.ts  vendored make.fun dossier library (unmodified)
+screenshots/         01-cover.jpg … 04-finish.jpg (1280×720)
+shots.json           screenshot scene definitions
+```
+
+MIT licensed — see `LICENSE`.
