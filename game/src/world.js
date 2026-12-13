@@ -25,6 +25,14 @@ export function createLevelState(levelIndex, seed) {
     portals: placePortals(maze, start, placement, config.portals || 0, random),
     spikes: placeSpikes(maze, start, placement, config.spikes || 0, random),
     firefly: placeFirefly(maze, start, placement, random),
+    shrine: placeShrine(maze, start, placement, random),
+    // The Warden sleeps until the brass key turns, then hunts the player
+    // through the maze by A* — the escape becomes a chase sequence.
+    warden: { active: false, x: placement.key.x, y: placement.key.y, cell: placement.key, path: [], repathFor: 0, stunFor: 0 },
+    dashCooldownFor: 0,
+    dashGhosts: [],
+    buff: null, // 'bright' | 'swift' | 'ward' from the Relic Shrine
+    wardShield: false,
     hasFirefly: false,
     portalCooldown: 0,
     portalsUsed: 0,
@@ -192,9 +200,20 @@ export function placeFirefly(maze, start, placement, random) {
   return { cell: candidates[0] || placement.key, taken: false };
 }
 
+// One Relic Shrine per depth, in a dead end off the key route: stand on
+// it and choose 1) Bright Lantern 2) Swift Boots 3) Ward Shield.
+export function placeShrine(maze, start, placement, random) {
+  const fromStart = solveDistance(maze, start);
+  const taken = new Set([start, placement.exit, placement.key]);
+  const candidates = shuffled(random, maze.cells.filter((cell) =>
+    !taken.has(cell) && fromStart[cellIndex(maze, cell.x, cell.y)] >= 7 && isDeadEnd(maze, cell)));
+  return { cell: candidates[1] || candidates[0] || placement.key, used: false };
+}
+
 export function lanternRadius(state) {
   const base = state.oil > 0 ? TUNING.lanternRadiusCells : TUNING.darkRadiusCells;
-  return base + (state.hasFirefly ? TUNING.fireflyLightBonusCells : 0);
+  return base + (state.hasFirefly ? TUNING.fireflyLightBonusCells : 0)
+    + (state.buff === 'bright' ? TUNING.shrineLightBonusCells : 0);
 }
 
 // Explored cells stay dimly known forever (the minimap fills in);
@@ -231,6 +250,7 @@ export function noteSeenPickups(state) {
     if (seen(portal.cell)) state.seenPickups.add('portal' + i);
   });
   if (state.firefly && seen(state.firefly.cell)) state.seenPickups.add('firefly');
+  if (state.shrine && seen(state.shrine.cell)) state.seenPickups.add('shrine');
 }
 
 // Burn 12% of the lantern's oil as a flare: a wide circle of the maze is
@@ -287,7 +307,8 @@ export function computeScore(state) {
     - state.steps * 4
     - state.penaltySeconds * 30
     + Math.round(state.oil) * 18
-    + (state.hasKey ? 600 : 0);
+    + (state.hasKey ? 600 : 0)
+    + (state.buff ? 500 : 0); // a claimed relic is worth real score
   return Math.max(0, raw);
 }
 

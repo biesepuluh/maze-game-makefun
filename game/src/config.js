@@ -74,6 +74,17 @@ export const TUNING = {
   spikeCycleSeconds: 4,
   spikeUpSeconds: 2.6,
   fireflyLightBonusCells: 1.3,
+  // v4 systems: the Warden boss awakens when the key is taken and hunts
+  // by A*; Shadow Dash bursts through danger; a Relic Shrine grants one
+  // of three run-changing buffs.
+  wardenCellsPerSecond: 2.55,
+  wardenRepathSeconds: 0.7,
+  wardenOilSpill: 30,
+  wardenTimePenaltySeconds: 10,
+  dashCells: 3,
+  dashCooldownSeconds: 3.5,
+  shrineLightBonusCells: 1.1,
+  shrineSpeedMultiplier: 1.28,
   scoreBase: 12000,
 };
 

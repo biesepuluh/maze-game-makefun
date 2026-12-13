@@ -22,6 +22,10 @@ export function bindKeyboard(handlers) {
     if (event.repeat) return;
     if (event.code === 'KeyF') handlers.onFlare();
     else if (event.code === 'KeyC') handlers.onChalk();
+    else if (event.code === 'ShiftLeft' || event.code === 'ShiftRight' || event.code === 'KeyE') handlers.onDash();
+    else if (event.code === 'Digit1') handlers.onShrineChoice(1);
+    else if (event.code === 'Digit2') handlers.onShrineChoice(2);
+    else if (event.code === 'Digit3') handlers.onShrineChoice(3);
     else if (event.code === 'KeyP' || event.code === 'Escape') handlers.onPause();
     else if (event.code === 'KeyR') handlers.onRestart();
     else if (event.code === 'KeyM') handlers.onMute();

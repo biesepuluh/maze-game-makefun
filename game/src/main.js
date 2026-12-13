@@ -91,6 +91,9 @@ function makeTitleState() {
   title.player.x = 9;
   title.player.y = 9;
   title.hasKey = true;
+  title.warden.active = true; // the hunter looms behind the menu
+  title.warden.x = 12.4;
+  title.warden.y = 7.6;
   title.hasFirefly = true;
   if (title.firefly) title.firefly.taken = true;
   title.oil = 84;
@@ -148,8 +151,21 @@ function checkPickups(cell) {
     state.keyTaken = true;
     state.hasKey = true;
     sound.key();
-    showToast('Picked up the brass key! Now find the glowing EXIT.', 3.4);
-    announce('Brass key picked up. Reach the exit door.');
+    // Taking the key wakes the Warden: a crowned shadow that hunts you
+    // by A* all the way to the exit. The escape is now a chase.
+    state.warden.active = true;
+    state.warden.x = cell.x;
+    state.warden.y = cell.y;
+    state.warden.cell = cell;
+    state.warden.path = [];
+    state.warden.stunFor = 1.6; // a head start, if you run now
+    sound.warden();
+    showToast('⚠ THE WARDEN WAKES! Key in hand — RUN to the EXIT! (Shift = dash)', 4.2);
+    announce('Brass key picked up. The Warden is hunting you. Reach the exit door.');
+  }
+  if (state.shrine && !state.shrine.used && cell === state.shrine.cell && !state.buff) {
+    showToast('⛩ RELIC SHRINE — press 1 Bright Lantern · 2 Swift Boots · 3 Ward Shield', 5);
+    announce('Relic shrine. Press 1, 2 or 3 to choose a blessing.');
   }
   for (const flask of state.flasks) {
     if (!flask.taken && flask.cell === cell) {
@@ -238,7 +254,9 @@ function updatePlayer(dt, heldDirection) {
   const dx = player.target.x - player.x;
   const dy = player.target.y - player.y;
   const distance = Math.hypot(dx, dy);
-  const travel = TUNING.playerCellsPerSecond * dt;
+  const speed = TUNING.playerCellsPerSecond *
+    (state.buff === 'swift' ? TUNING.shrineSpeedMultiplier : 1);
+  const travel = speed * dt;
   if (travel >= distance) arriveAtCell(player.target);
   else {
     player.x += (dx / distance) * travel;
@@ -276,6 +294,13 @@ function updateSentries(dt) {
 }
 
 function sentryHit() {
+  if (state.wardShield) { // the shrine's ward eats one hit whole
+    state.wardShield = false;
+    state.invulnerableFor = 2.6;
+    sound.shrine();
+    showToast('🛡 Ward Shield shattered — it saved your oil!', 3.2);
+    return;
+  }
   state.sentryHits++;
   state.oil = Math.max(0, state.oil - TUNING.sentryOilSpill);
   state.penaltySeconds += TUNING.sentryTimePenaltySeconds;
@@ -294,6 +319,103 @@ function sentryHit() {
   announce('A shadow sentry spilled your oil.');
 }
 
+// The Warden: repaths to the player by A* and never stops. It is a
+// touch slower than a walking player, so corners, portals and the dash
+// are how you break its line — standing still is how you die.
+function updateWarden(dt) {
+  const warden = state.warden;
+  if (!warden.active) return;
+  if (warden.stunFor > 0) { warden.stunFor -= dt; return; }
+  warden.repathFor -= dt;
+  if (warden.repathFor <= 0 || warden.path.length === 0) {
+    warden.repathFor = TUNING.wardenRepathSeconds;
+    const from = cellAt(state.maze, Math.round(warden.x), Math.round(warden.y)) || warden.cell;
+    warden.path = findPathAStar(state.maze, from, state.player.cell);
+  }
+  const target = warden.path[0];
+  if (target) {
+    const dx = target.x - warden.x;
+    const dy = target.y - warden.y;
+    const distance = Math.hypot(dx, dy);
+    const travel = TUNING.wardenCellsPerSecond * dt;
+    if (travel >= distance) {
+      warden.x = target.x; warden.y = target.y; warden.cell = target;
+      warden.path.shift();
+    } else {
+      warden.x += (dx / distance) * travel;
+      warden.y += (dy / distance) * travel;
+    }
+  }
+  if (state.invulnerableFor <= 0 &&
+      Math.hypot(warden.x - state.player.x, warden.y - state.player.y) < 0.55) {
+    if (state.wardShield) { sentryHit(); warden.stunFor = 2.5; return; }
+    state.sentryHits++;
+    state.oil = Math.max(0, state.oil - TUNING.wardenOilSpill);
+    state.penaltySeconds += TUNING.wardenTimePenaltySeconds;
+    state.invulnerableFor = 3;
+    warden.stunFor = 2.5; // it savours the spill; use the window
+    sound.warden();
+    showToast('👹 THE WARDEN CAUGHT YOU! −' + TUNING.wardenOilSpill + '% oil, +' +
+      TUNING.wardenTimePenaltySeconds + 's. DASH (Shift)!', 3.6);
+    announce('The Warden caught you and spilled your oil.');
+  }
+}
+
+// Shadow Dash: burst up to 3 cells the way you face (walls still stop
+// you), leaving ghost afterimages. The escape tool for Warden corners.
+function shadowDash() {
+  if (ui.screen !== 'play') return;
+  if (state.dashCooldownFor > 0) {
+    showToast('Dash recharging… ' + state.dashCooldownFor.toFixed(1) + 's', 1.4);
+    return;
+  }
+  const dir = state.player.lastDir || { dx: 1, dy: 0 };
+  let cell = state.player.cell;
+  const ghosts = [{ x: state.player.x, y: state.player.y, age: 0 }];
+  for (let i = 0; i < TUNING.dashCells; i++) {
+    const wall = dir.dx === 1 ? 'east' : dir.dx === -1 ? 'west' : dir.dy === 1 ? 'south' : 'north';
+    if (cell.walls[wall]) break;
+    const next = cellAt(state.maze, cell.x + dir.dx, cell.y + dir.dy);
+    if (!next) break;
+    cell = next;
+    ghosts.push({ x: cell.x, y: cell.y, age: 0 });
+  }
+  if (cell === state.player.cell) {
+    showToast('Dash blocked — face an open corridor!', 1.6);
+    sound.locked();
+    return;
+  }
+  state.dashGhosts = ghosts;
+  state.dashCooldownFor = TUNING.dashCooldownSeconds;
+  state.invulnerableFor = Math.max(state.invulnerableFor, 0.45);
+  state.player.target = null;
+  state.player.path = [];
+  sound.dash();
+  arriveAtCell(cell); // pickups, portals and the exit all resolve
+  showToast('💨 Shadow Dash!', 1.2);
+}
+
+// Relic Shrine choice: one blessing per run, picked with 1 / 2 / 3.
+function chooseShrineBuff(choice) {
+  if (ui.screen !== 'play' || !state.shrine || state.shrine.used) return;
+  if (state.player.cell !== state.shrine.cell) return;
+  state.shrine.used = true;
+  if (choice === 1) {
+    state.buff = 'bright';
+    showToast('⛩ Bright Lantern! Your light reaches further.', 3.4);
+  } else if (choice === 2) {
+    state.buff = 'swift';
+    showToast('⛩ Swift Boots! You outrun the dark now.', 3.4);
+  } else {
+    state.buff = 'ward';
+    state.wardShield = true;
+    showToast('⛩ Ward Shield! It will eat one sentry/Warden hit.', 3.4);
+  }
+  revealAroundPlayer(state);
+  sound.shrine();
+  announce('Relic blessing claimed.');
+}
+
 function updatePlay(dt, heldDirection) {
   state.time += dt;
   const wasLit = state.oil > 0;
@@ -308,8 +430,11 @@ function updatePlay(dt, heldDirection) {
   if (state.invulnerableFor > 0) state.invulnerableFor -= dt;
   if (state.portalCooldown > 0) state.portalCooldown -= dt;
   if (state.spikeImmuneFor > 0) state.spikeImmuneFor -= dt;
+  if (state.dashCooldownFor > 0) state.dashCooldownFor -= dt;
+  for (const ghost of state.dashGhosts) ghost.age += dt;
+  state.dashGhosts = state.dashGhosts.filter((g) => g.age < 0.9);
   updatePlayer(dt, heldDirection);
-  if (ui.screen === 'play') updateSentries(dt); // finishing mid-step ends the run
+  if (ui.screen === 'play') { updateSentries(dt); updateWarden(dt); }
 }
 
 // --- actions --------------------------------------------------------------
@@ -514,14 +639,26 @@ function stageCover() {
     avoid.push(cell);
     return cell;
   };
-  if (staged.sentries[0]) {
-    const sentryCell = place(2.7, -0.6);
-    staged.sentries[0].x = sentryCell.x;
-    staged.sentries[0].y = sentryCell.y;
-    staged.sentries[0].home = sentryCell;
+  // THE WARDEN owns the right side of the frame: crowned, huge, mid-hunt.
+  const wardenCell = place(3.1, -0.4);
+  staged.warden = {
+    active: true, x: wardenCell.x, y: wardenCell.y, cell: wardenCell,
+    path: [], repathFor: 0, stunFor: 0,
+  };
+  // Relic Shrine upper-right of the hero, blessing claimed (Swift Boots).
+  if (staged.shrine) {
+    staged.shrine.cell = place(1.6, -2.7);
+    staged.shrine.used = true;
   }
-  // Other sentries wait far away: one threat, one warning arrow.
-  for (const sentry of staged.sentries.slice(1)) {
+  staged.buff = 'swift';
+  // Shadow Dash afterimages trailing the hero: he just burst leftward,
+  // away from the Warden, toward the open EXIT.
+  staged.dashGhosts = [1, 2, 3].map((i) => ({
+    x: staged.player.x + i * 0.85, y: staged.player.y + i * 0.12, age: i * 0.22,
+  }));
+  staged.dashCooldownFor = 1.4;
+  // Sentries wait far away: the Warden is the one threat in frame.
+  for (const sentry of staged.sentries) {
     sentry.x = staged.start.x;
     sentry.y = staged.start.y;
     sentry.home = staged.start;
@@ -537,7 +674,7 @@ function stageCover() {
   staged.flaresUsed = 1;
   staged.portalsUsed = 1;
   noteSeenPickups(staged);
-  staged.toast = 'Sentry closing in — portal, spikes, EXIT. RUN!';
+  staged.toast = '👹 THE WARDEN IS HUNTING YOU — dash to the EXIT!';
   staged.toastFor = 99;
   ui.bestTimes[1] = 102.65;
   return staged;
@@ -640,6 +777,8 @@ function runGame() {
     onAnyKey: () => sound.unlock(),
     onFlare: burnFlare,
     onChalk: markChalk,
+    onDash: shadowDash,
+    onShrineChoice: chooseShrineBuff,
     onPause: () => {
       if (ui.screen === 'play') ui.screen = 'paused';
       else if (ui.screen === 'paused') ui.screen = 'play';
