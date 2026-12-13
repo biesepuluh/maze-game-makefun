@@ -89,5 +89,8 @@ export function createSoundBank() {
     click() { tone(660, 520, 0.06, 'triangle', 0.1); },
     flare() { noiseBurst(0.4, 0.2, 2600); tone(520, 1240, 0.35, 'sawtooth', 0.07); },
     chalk() { noiseBurst(0.09, 0.09, 3400); tone(1500, 1100, 0.07, 'triangle', 0.05); },
+    portal() { tone(240, 1560, 0.42, 'sine', 0.2); tone(1560, 480, 0.3, 'triangle', 0.12, 0.18); },
+    spike() { noiseBurst(0.16, 0.2, 4200); tone(1900, 300, 0.18, 'square', 0.08); },
+    firefly() { [1046, 1318, 1760].forEach((f, i) => tone(f, f, 0.16, 'sine', 0.14, i * 0.08)); },
   };
 }

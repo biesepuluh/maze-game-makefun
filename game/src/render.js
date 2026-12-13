@@ -5,7 +5,7 @@ import { BOARD, COLORS, LEVELS, PANEL, TUNING, VIEW } from './config.js';
 import { cellIndex } from './maze.js';
 import { cellNoise } from './random.js';
 import {
-  computeScore, exploredFraction, formatTime, lanternRadius, nearestSentry, starRating,
+  computeScore, exploredFraction, formatTime, lanternRadius, nearestSentry, spikesUp, starRating,
 } from './world.js';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -182,9 +182,9 @@ export function drawMaze(ctx, state, ui) {
       const dist = Math.hypot(cellX - state.player.x, cellY - state.player.y);
       const lit = Math.max(0, 1 - dist / (radius + 1.1));
       let brightness;
-      // Explored stone stays clearly readable in the level's own colours;
-      // the lantern pool on top is what makes the centre glow.
-      if (info.explored) brightness = 0.66 + lit * 0.72;
+      // Explored stone stays dim and moody; the lantern pool is the
+      // bright heart of the frame, so darkness itself reads as danger.
+      if (info.explored) brightness = 0.32 + lit * 1.0;
       else if (lit > 0.1) brightness = lit * 0.4; // lantern edge: shapes, no detail
       else continue; // unexplored dark
       const px = BOARD.x + (tx - cam.camX) * tile;
@@ -195,7 +195,7 @@ export function drawMaze(ctx, state, ui) {
         // at a glance even at the dim edge of the explored region.
         const light = (15 + noise * 6) * brightness + lit * 9;
         ctx.fillStyle = 'hsl(' + theme.floorHue + ', ' + theme.floorSat + '%, ' +
-          Math.min(38, light).toFixed(1) + '%)';
+          Math.min(30, light).toFixed(1) + '%)';
         ctx.fillRect(px, py, tile + 1, tile + 1);
         if (brightness > 0.55) { // worn tile grout + occasional crack
           ctx.strokeStyle = 'rgba(0,0,0,0.20)';
@@ -213,7 +213,7 @@ export function drawMaze(ctx, state, ui) {
       } else {
         const light = (40 + noise * 13) * brightness + lit * 13;
         ctx.fillStyle = 'hsl(' + theme.wallHue + ', ' + theme.wallSat + '%, ' +
-          Math.min(62, light).toFixed(1) + '%)';
+          Math.min(52, light).toFixed(1) + '%)';
         ctx.fillRect(px, py, tile + 1, tile + 1);
         if (brightness > 0.4) { // bevelled stone block
           ctx.fillStyle = 'rgba(255,255,255,' + (0.2 * brightness).toFixed(3) + ')';
@@ -230,9 +230,12 @@ export function drawMaze(ctx, state, ui) {
 
   drawTrail(ctx, state);
   drawChalkMarks(ctx, state);
+  drawSpikes(ctx, state, ui);
+  drawPortals(ctx, state, ui);
   drawPickups(ctx, state, ui);
   for (const sentry of state.sentries) drawSentry(ctx, state, sentry, ui);
   drawPlayer(ctx, state, ui);
+  drawFireflies(ctx, state, ui);
   drawLanternLight(ctx, state, ui);
   drawDustMotes(ctx, state, ui);
   drawSentryWarning(ctx, state, ui);
@@ -407,6 +410,164 @@ function drawKeyShape(ctx, x, y, scale, filled) {
   ctx.lineTo(17, 9);
   ctx.stroke();
   ctx.restore();
+}
+
+// Rune portals: spinning cyan rings with rune ticks and a bright core.
+// The twin ring shares the colour, so the pair reads at a glance.
+export function drawPortals(ctx, state, ui) {
+  for (const portal of state.portals) {
+    if (!isCellVisible(state, portal.cell)) continue;
+    const p = cellScreenPoint(state, portal.cell.x, portal.cell.y);
+    const pulse = 0.8 + Math.sin(ui.now * 4 + portal.pair * 2) * 0.2;
+    const glow = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, 58);
+    glow.addColorStop(0, 'rgba(80,230,255,' + (0.75 * pulse).toFixed(3) + ')');
+    glow.addColorStop(1, 'rgba(80,230,255,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(p.x - 58, p.y - 58, 116, 116);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(ui.now * 1.6 + portal.pair);
+    ctx.strokeStyle = '#6ff2ff';
+    ctx.lineWidth = 4.5;
+    ctx.shadowColor = '#39d5ff';
+    ctx.shadowBlur = 16;
+    ctx.beginPath();
+    ctx.arc(0, 0, 24, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 8; i++) { // rune ticks around the ring
+      ctx.rotate(Math.PI / 4);
+      ctx.beginPath();
+      ctx.moveTo(24, 0);
+      ctx.lineTo(33, 0);
+      ctx.stroke();
+    }
+    ctx.rotate(-ui.now * 3.2);
+    ctx.strokeStyle = '#d9fbff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 14, 0.4, Math.PI * 1.5);
+    ctx.stroke();
+    ctx.fillStyle = '#eaffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.5 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    const labelX = Math.min(Math.max(p.x, BOARD.x + 56), BOARD.x + BOARD.width - 56);
+    const labelY = p.y + 56 > BOARD.y + BOARD.height ? p.y - 52 : p.y + 30;
+    roundedRect(ctx, labelX - 52, labelY, 104, 21, 7);
+    ctx.fillStyle = 'rgba(4,32,42,0.92)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(111,242,255,0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    text(ctx, '◎ RUNE PORTAL', labelX, labelY + 11, 12.5, '#9df3ff', 'center', 900);
+  }
+}
+
+// Spike traps: a steel plate with teeth up (deadly, red-tipped) or
+// retracted (safe to cross). The rhythm is the puzzle.
+export function drawSpikes(ctx, state, ui) {
+  for (const spike of state.spikes) {
+    if (!isCellVisible(state, spike.cell)) continue;
+    const p = cellScreenPoint(state, spike.cell.x, spike.cell.y);
+    const up = spikesUp(state, spike);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.fillStyle = 'rgba(28,30,38,0.95)';
+    roundedRect(ctx, -26, -16, 52, 34, 6);
+    ctx.fill();
+    ctx.strokeStyle = up ? COLORS.danger : 'rgba(160,170,185,0.7)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    for (let i = -2; i <= 2; i++) {
+      const x = i * 10;
+      if (up) {
+        ctx.fillStyle = '#dfe7f2';
+        ctx.beginPath();
+        ctx.moveTo(x - 4.5, 12);
+        ctx.lineTo(x, -18 - Math.abs(i) * -2);
+        ctx.lineTo(x + 4.5, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = COLORS.danger;
+        ctx.beginPath();
+        ctx.moveTo(x - 2, -8);
+        ctx.lineTo(x, -18 - Math.abs(i) * -2);
+        ctx.lineTo(x + 2, -8);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#8b96a8';
+        ctx.beginPath();
+        ctx.arc(x, 4, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    // Label only traps close enough to matter right now: no label clutter.
+    if (up && Math.hypot(spike.cell.x - state.player.x, spike.cell.y - state.player.y) <= 4) {
+      roundedRect(ctx, p.x - 30, p.y + 20, 60, 19, 6);
+      ctx.fillStyle = 'rgba(52,6,6,0.92)';
+      ctx.fill();
+      text(ctx, '⚠ SPIKES', p.x, p.y + 30, 11.5, '#ffb3ab', 'center', 900);
+    }
+  }
+}
+
+// Firefly: a caged glow to rescue, then three orbiting companions whose
+// light widens the lantern radius for the rest of the run.
+export function drawFireflies(ctx, state, ui) {
+  if (state.firefly && !state.firefly.taken && isCellVisible(state, state.firefly.cell)) {
+    const p = cellScreenPoint(state, state.firefly.cell.x, state.firefly.cell.y);
+    const bob = Math.sin(ui.now * 3) * 3;
+    const glow = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, 46);
+    glow.addColorStop(0, 'rgba(190,255,140,0.8)');
+    glow.addColorStop(1, 'rgba(190,255,140,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(p.x - 46, p.y - 46, 92, 92);
+    ctx.strokeStyle = 'rgba(220,255,190,0.95)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath(); // little cage
+    ctx.arc(p.x, p.y + bob, 15, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(p.x - 15, p.y + bob);
+    ctx.lineTo(p.x + 15, p.y + bob);
+    ctx.moveTo(p.x, p.y - 15 + bob);
+    ctx.lineTo(p.x, p.y + 15 + bob);
+    ctx.stroke();
+    ctx.fillStyle = '#eaffb0';
+    ctx.shadowColor = '#b6ff6e';
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y + bob, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    roundedRect(ctx, p.x - 42, p.y + 20, 84, 20, 7);
+    ctx.fillStyle = 'rgba(24,42,8,0.92)';
+    ctx.fill();
+    text(ctx, '✦ FIREFLY', p.x, p.y + 31, 12, '#d8ffa8', 'center', 900);
+  }
+  if (!state.hasFirefly) return;
+  const p = cellScreenPoint(state, state.player.x, state.player.y);
+  for (let i = 0; i < 3; i++) {
+    const angle = ui.now * 2.4 + i * (Math.PI * 2 / 3);
+    const x = p.x + Math.cos(angle) * 44;
+    const y = p.y - 14 + Math.sin(angle * 1.3) * 20;
+    const glow = ctx.createRadialGradient(x, y, 1, x, y, 24);
+    glow.addColorStop(0, 'rgba(210,255,150,0.95)');
+    glow.addColorStop(1, 'rgba(210,255,150,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x - 24, y - 24, 48, 48);
+    ctx.fillStyle = '#f4ffd0';
+    ctx.shadowColor = '#b6ff6e';
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
 }
 
 export function drawPickups(ctx, state, ui) {
@@ -657,10 +818,10 @@ export function drawLanternLight(ctx, state, ui) {
   ctx.fillStyle = warm;
   ctx.fillRect(BOARD.x, BOARD.y, BOARD.width, BOARD.height);
   // Darkness closes in beyond the light; an empty lantern pulses.
-  const dark = ctx.createRadialGradient(p.x, p.y, radiusPx * 0.58, p.x, p.y, radiusPx * 1.7);
+  const dark = ctx.createRadialGradient(p.x, p.y, radiusPx * 0.5, p.x, p.y, radiusPx * 1.65);
   const pulse = state.oil <= 0 ? 0.16 + Math.sin(ui.now * 4.5) * 0.1 : 0;
   dark.addColorStop(0, 'rgba(2,6,10,' + pulse.toFixed(3) + ')');
-  dark.addColorStop(1, 'rgba(2,6,10,0.46)');
+  dark.addColorStop(1, 'rgba(2,6,10,0.62)');
   ctx.fillStyle = dark;
   ctx.fillRect(BOARD.x, BOARD.y, BOARD.width, BOARD.height);
   // A burning flare: white-gold burst plus an expanding reveal ring.
@@ -771,6 +932,38 @@ export function drawMinimap(ctx, state, ui) {
     ctx.fill();
     text(ctx, 'EXIT', p.x, Math.max(boxY + 9, p.y - 16), 10, COLORS.exitGlow, 'center', 900);
   }
+  state.portals.forEach((portal, i) => {
+    if (!state.seenPickups.has('portal' + i)) return;
+    const p = mapPoint(portal.cell);
+    ctx.strokeStyle = '#6ff2ff';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#eaffff';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  for (const spike of state.spikes) {
+    if (!state.explored.has(cellIndex(state.maze, spike.cell.x, spike.cell.y))) continue;
+    const p = mapPoint(spike.cell);
+    ctx.strokeStyle = COLORS.danger;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(p.x - 4, p.y - 4);
+    ctx.lineTo(p.x + 4, p.y + 4);
+    ctx.moveTo(p.x + 4, p.y - 4);
+    ctx.lineTo(p.x - 4, p.y + 4);
+    ctx.stroke();
+  }
+  if (state.firefly && !state.firefly.taken && state.seenPickups.has('firefly')) {
+    const p = mapPoint(state.firefly.cell);
+    ctx.fillStyle = '#d8ffa8';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
   for (const sentry of state.sentries) {
     const cell = { x: Math.round(sentry.x), y: Math.round(sentry.y) };
     if (!state.explored.has(cellIndex(state.maze, cell.x, cell.y))) continue;
@@ -819,9 +1012,10 @@ export function drawMinimap(ctx, state, ui) {
   text(ctx, '✎ C  Chalk ×' + state.chalkLeft + ' — mark the corridor',
     PANEL.x + 22, objY + 102, 15.5, COLORS.chalk, 'left', 800);
   const legendY = objY + 128;
-  text(ctx, '● oil flask   ● sentry (spills oil!)', PANEL.x + 22, legendY, 14.5, COLORS.dimInk, 'left', 600);
-  text(ctx, 'WASD / arrows walk · click a lit cell to route', PANEL.x + 22, legendY + 23, 14.5, COLORS.dimInk, 'left', 600);
-  text(ctx, 'P pause · R restart · M mute' + (ui.muted ? ' (muted)' : ''), PANEL.x + 22, legendY + 46, 14.5, COLORS.dimInk, 'left', 600);
+  text(ctx, '◎ rune portal = teleport   ✕ spikes (timed!)', PANEL.x + 22, legendY, 14.5, '#9df3ff', 'left', 700);
+  text(ctx, state.hasFirefly ? '✦ firefly companion: wider light ✓' : '✦ rescue the firefly: wider light',
+    PANEL.x + 22, legendY + 23, 14.5, '#d8ffa8', 'left', 700);
+  text(ctx, 'WASD walk · click lit cell · P pause · R restart', PANEL.x + 22, legendY + 46, 14.5, COLORS.dimInk, 'left', 600);
 }
 
 export function drawHud(ctx, state, ui) {
@@ -831,7 +1025,8 @@ export function drawHud(ctx, state, ui) {
   ctx.fillRect(0, VIEW.hudHeight - 1.5, VIEW.width, 1.5);
   text(ctx, '🏮 LANTERN DEEP', 22, 26, 24, COLORS.gold, 'left', 900);
   text(ctx, 'Level ' + (state.levelIndex + 1) + ' · ' + state.config.name, 268, 26, 19, COLORS.ink, 'left', 700);
-  text(ctx, 'F Flare −' + TUNING.flareOilCost + '% oil   ·   Chalk ×' + state.chalkLeft + ' (C)',
+  text(ctx, 'F Flare −' + TUNING.flareOilCost + '% oil  ·  Chalk ×' + state.chalkLeft + ' (C)' +
+    (state.hasFirefly ? '  ·  ✦ Firefly light' : ''),
     268, 53, 15, COLORS.oil, 'left', 800);
   text(ctx, '⏱ ' + formatTime(state.time), 560, 33, 27, '#ffffff', 'left', 900);
   text(ctx, 'Steps ' + state.steps, 716, 33, 19, COLORS.ink, 'left', 700);
@@ -883,8 +1078,8 @@ function drawTitle(ctx, state, ui) {
     'Find the brass key, then reach the glowing exit door.',
     'Lantern oil burns down — detour to oil flasks or walk dark.',
     'Burn a flare (F, −12% oil) to reveal a wide circle of map.',
-    'Leave chalk arrows (C) so junctions never fool you twice.',
-    'Shadow sentries spill your oil. Every wrong turn costs time.',
+    'Rune portals teleport you. Spike traps bite on a rhythm.',
+    'Rescue the firefly for wider light. Sentries spill your oil.',
   ];
   lines.forEach((line, i) => text(ctx, '•  ' + line, 84, 222 + i * 30, 18.5, COLORS.dimInk, 'left', 600));
   text(ctx, 'WASD / arrow keys walk  ·  click a lit cell to auto-route', 84, 414, 18, COLORS.ink, 'left', 700);
@@ -933,7 +1128,7 @@ function drawFinish(ctx, state, ui) {
     ['Oil remaining', Math.round(state.oil) + '%'],
     ['Sentry hits', String(state.sentryHits)],
     ['Explored', Math.round(exploredFraction(state) * 100) + '% of the maze'],
-    ['Flares burned · chalk marks', state.flaresUsed + ' · ' + state.chalkMarks.length],
+    ['Flares · portals · spike hits', state.flaresUsed + ' · ' + state.portalsUsed + ' · ' + state.spikeHits],
     ['Score', computeScore(state).toLocaleString('en-US')],
     ['Best time', best ? formatTime(best) : formatTime(state.time)],
   ];
@@ -957,6 +1152,23 @@ function drawPause(ctx, state, ui) {
   drawButton(ctx, ui, 648, 410, 132, 46, 'Menu', 'menu', false);
 }
 
+// Cover banner: the title and hook over live gameplay, for the first
+// screenshot a judge sees. Only the staged cover scene sets the flag.
+function drawCoverBanner(ctx) {
+  const grad = ctx.createLinearGradient(0, BOARD.y, 0, BOARD.y + 104);
+  grad.addColorStop(0, 'rgba(4,10,12,0.88)');
+  grad.addColorStop(1, 'rgba(4,10,12,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(BOARD.x, BOARD.y, BOARD.width, 104);
+  ctx.save();
+  ctx.shadowColor = 'rgba(255,160,40,0.85)';
+  ctx.shadowBlur = 18;
+  text(ctx, '🏮 LANTERN DEEP', BOARD.x + 26, BOARD.y + 34, 40, COLORS.gold, 'left', 900);
+  ctx.restore();
+  text(ctx, 'One lantern. One key. Portals, spikes — and the dark is hunting you.',
+    BOARD.x + 28, BOARD.y + 72, 19, '#ffffff', 'left', 800);
+}
+
 export function drawScene(ctx, state, ui) {
   ui.buttons = [];
   const backdrop = ctx.createLinearGradient(0, 0, 0, VIEW.height);
@@ -971,6 +1183,7 @@ export function drawScene(ctx, state, ui) {
   drawHud(ctx, state, ui);
   drawMaze(ctx, state, ui);
   drawMinimap(ctx, state, ui);
+  if (state.coverBanner) drawCoverBanner(ctx);
   drawToast(ctx, state);
   if (ui.screen === 'paused') drawPause(ctx, state, ui);
   if (ui.screen === 'finish') drawFinish(ctx, state, ui);

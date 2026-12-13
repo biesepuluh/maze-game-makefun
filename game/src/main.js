@@ -5,7 +5,7 @@ import { TUNING, VIEW } from './config.js';
 import { cellAt, cellIndex, findPathAStar } from './maze.js';
 import {
   createLevelState, dropChalk, exploredFraction, formatTime, lanternRadius,
-  noteSeenPickups, revealAroundCell, revealAroundPlayer, starRating, useFlare,
+  noteSeenPickups, revealAroundCell, revealAroundPlayer, spikesUp, starRating, useFlare,
 } from './world.js';
 import { boardPointToCell, drawScene } from './render.js';
 import { bindKeyboard, bindMousePathfinding } from './input.js';
@@ -91,6 +91,8 @@ function makeTitleState() {
   title.player.x = 9;
   title.player.y = 9;
   title.hasKey = true;
+  title.hasFirefly = true;
+  if (title.firefly) title.firefly.taken = true;
   title.oil = 84;
   return title;
 }
@@ -155,6 +157,49 @@ function checkPickups(cell) {
       state.oil = Math.min(100, state.oil + TUNING.flaskOilBonus);
       sound.flask();
       showToast('Oil flask! Lantern refilled to ' + Math.round(state.oil) + '%.', 2.6);
+    }
+  }
+  if (state.firefly && !state.firefly.taken && cell === state.firefly.cell) {
+    state.firefly.taken = true;
+    state.hasFirefly = true;
+    revealAroundPlayer(state);
+    sound.firefly();
+    showToast('Firefly rescued! It widens your lantern light.', 3.2);
+    announce('Firefly companion rescued. Your light is wider.');
+  }
+  // Spike trap: teeth up means oil and seconds on the floor.
+  const spike = state.spikes.find((s) => s.cell === cell);
+  if (spike && spikesUp(state, spike) && state.spikeImmuneFor <= 0) {
+    state.spikeHits++;
+    state.spikeImmuneFor = 2;
+    state.oil = Math.max(0, state.oil - TUNING.spikeOilLoss);
+    state.penaltySeconds += TUNING.spikeTimePenaltySeconds;
+    sound.spike();
+    showToast('Spike trap! −' + TUNING.spikeOilLoss + '% oil, +' +
+      TUNING.spikeTimePenaltySeconds + 's. Cross when the teeth sleep.', 3.2);
+    announce('Spike trap sprung.');
+  }
+  // Rune portal: step in, wake at the twin ring across the maze.
+  const portal = state.portals.find((p) => p.cell === cell);
+  if (portal && state.portalCooldown <= 0) {
+    const twin = state.portals.find((p) => p.pair === portal.pair && p !== portal);
+    if (twin) {
+      state.portalCooldown = TUNING.portalCooldownSeconds;
+      state.portalsUsed++;
+      const player = state.player;
+      player.cell = twin.cell;
+      player.x = twin.cell.x;
+      player.y = twin.cell.y;
+      player.target = null;
+      player.path = [];
+      const index = cellIndex(state.maze, twin.cell.x, twin.cell.y);
+      state.trail.push(index);
+      state.trailSet.add(index);
+      revealAroundPlayer(state);
+      sound.portal();
+      showToast('Rune portal! The maze folds — where are you now?', 3.2);
+      announce('Teleported through a rune portal.');
+      return; // the far side resolves next step, not this one
     }
   }
   if (cell === state.exit) {
@@ -261,6 +306,8 @@ function updatePlay(dt, heldDirection) {
   if (state.routeFlashFor > 0) state.routeFlashFor -= dt;
   if (state.flareFor > 0) state.flareFor -= dt;
   if (state.invulnerableFor > 0) state.invulnerableFor -= dt;
+  if (state.portalCooldown > 0) state.portalCooldown -= dt;
+  if (state.spikeImmuneFor > 0) state.spikeImmuneFor -= dt;
   updatePlayer(dt, heldDirection);
   if (ui.screen === 'play') updateSentries(dt); // finishing mid-step ends the run
 }
@@ -402,35 +449,95 @@ function stageChalkMarks(staged, stepsBack) {
   }
 }
 
+// Pick the explored cell closest to a target offset from the player, so
+// staged screenshots compose landmarks around the hero instead of
+// clustering them on top of each other.
+function stageAt(staged, dx, dy, avoid) {
+  const tx = staged.player.cell.x + dx;
+  const ty = staged.player.cell.y + dy;
+  let best = null;
+  let bestScore = Infinity;
+  for (const cell of staged.maze.cells) {
+    if (avoid.includes(cell)) continue;
+    if (!staged.explored.has(cellIndex(staged.maze, cell.x, cell.y))) continue;
+    const fromPlayer = Math.hypot(cell.x - staged.player.cell.x, cell.y - staged.player.cell.y);
+    if (fromPlayer < 1.7 || fromPlayer > 4.4) continue;
+    const score = Math.hypot(cell.x - tx, cell.y - ty);
+    if (score < bestScore) { bestScore = score; best = cell; }
+  }
+  return best || staged.player.cell;
+}
+
 function stageCover() {
+  // Moss Galleries at big tiles: dark green stone, glowing EXIT, cyan
+  // portal, red-eyed sentry closing in — the whole game in one frame.
   const staged = createLevelState(1, campaignSeed);
   const toKey = findPathAStar(staged.maze, staged.start, staged.key);
   const toExit = findPathAStar(staged.maze, staged.key, staged.exit);
-  const walked = [...toKey, ...toExit.slice(0, Math.max(0, toExit.length - 5))];
+  const walked = [...toKey, ...toExit.slice(0, Math.max(0, toExit.length - 4))];
   walkTrail(staged, walked, 1.9);
-  growExploredTo(staged, 0.58);
-  staged.viewTile = 30;
+  growExploredTo(staged, 0.62);
+  staged.viewTile = 32;
+  // The exit hugs a maze edge, which would clamp the camera and shove
+  // the hero into a corner. Offset the camera so the hero sits centre-
+  // frame with the EXIT still in view; dark cave void beyond the edge
+  // is fine — it is the deep.
+  {
+    const tile = staged.viewTile;
+    const viewX = 862 / tile;
+    const viewY = 614 / tile;
+    const tilesWide = staged.maze.width * 2 + 1;
+    const tilesHigh = staged.maze.height * 2 + 1;
+    const ptx = staged.player.x * 2 + 1.5;
+    const pty = staged.player.y * 2 + 1.5;
+    const clampX = Math.min(Math.max(ptx - viewX / 2, 0), tilesWide - viewX);
+    const clampY = Math.min(Math.max(pty - viewY / 2, 0), tilesHigh - viewY);
+    staged.cameraOffset = {
+      x: (ptx - viewX * 0.46) - clampX,
+      y: (pty - viewY * 0.56) - clampY,
+    };
+  }
   staged.hasKey = true;
   staged.keyTaken = true;
+  staged.hasFirefly = true;
+  if (staged.firefly) staged.firefly.taken = true;
   staged.time = 83.4;
   staged.steps = 214;
   staged.oil = 62;
-  // A flask and the sentry both in lantern range: the whole loop in one frame.
-  const flaskCell = nearbyCell(staged, staged.player.cell, 2, 3.6, [staged.exit, staged.key, staged.player.cell]);
-  staged.flasks[0].cell = flaskCell;
-  staged.flasks[0].taken = false;
+  staged.coverBanner = true;
+  // Compose around the hero: sentry right, portal left-down, spikes
+  // up-left, oil down-right — every system readable, nothing stacked.
+  const avoid = [staged.exit, staged.key, staged.player.cell,
+    ...staged.flasks.map((f) => f.cell), ...staged.spikes.map((s) => s.cell)];
+  const place = (dx, dy) => {
+    const cell = stageAt(staged, dx, dy, avoid);
+    avoid.push(cell);
+    return cell;
+  };
   if (staged.sentries[0]) {
-    const sentryCell = nearbyCell(staged, staged.player.cell, 2.6, 4.2,
-      [staged.exit, staged.key, staged.player.cell, flaskCell]);
+    const sentryCell = place(2.7, -0.6);
     staged.sentries[0].x = sentryCell.x;
     staged.sentries[0].y = sentryCell.y;
     staged.sentries[0].home = sentryCell;
   }
-  stageChalkMarks(staged, [2, 5, 8]);
-  staged.flareFor = 2.1; // a flare just burned: burst ring still expanding
+  // Other sentries wait far away: one threat, one warning arrow.
+  for (const sentry of staged.sentries.slice(1)) {
+    sentry.x = staged.start.x;
+    sentry.y = staged.start.y;
+    sentry.home = staged.start;
+  }
+  if (staged.portals[0]) staged.portals[0].cell = place(-2.9, 1.3);
+  if (staged.spikes[0]) {
+    staged.spikes[0].cell = place(-1.7, -1.9);
+    staged.spikes[0].phase = 1.0; // teeth up at the frozen time 83.4
+  }
+  staged.flasks[0].cell = place(1.9, 2.3);
+  staged.flasks[0].taken = false;
+  stageChalkMarks(staged, [2, 5]);
   staged.flaresUsed = 1;
+  staged.portalsUsed = 1;
   noteSeenPickups(staged);
-  staged.toast = 'Flare lit, chalk marked — reach the glowing EXIT!';
+  staged.toast = 'Sentry closing in — portal, spikes, EXIT. RUN!';
   staged.toastFor = 99;
   ui.bestTimes[1] = 102.65;
   return staged;
@@ -455,6 +562,23 @@ function stageKey() {
     staged.sentries[0].home = sentryCell;
   }
   stageChalkMarks(staged, [3, 7]);
+  staged.hasFirefly = true;
+  if (staged.firefly) staged.firefly.taken = true;
+  const avoid = [staged.exit, staged.key, staged.player.cell,
+    ...staged.flasks.map((f) => f.cell), ...staged.spikes.map((s) => s.cell)];
+  if (staged.portals[0]) {
+    staged.portals[0].cell = stageAt(staged, 2.6, -1.6, avoid);
+    avoid.push(staged.portals[0].cell);
+  }
+  if (staged.spikes[0]) {
+    staged.spikes[0].cell = stageAt(staged, 1.8, 2.0, avoid);
+    staged.spikes[0].phase = 1.6; // teeth up at the frozen time 142.75
+  }
+  for (const sentry of staged.sentries.slice(1)) {
+    sentry.x = staged.start.x;
+    sentry.y = staged.start.y;
+    sentry.home = staged.start;
+  }
   noteSeenPickups(staged);
   staged.time = 142.75;
   staged.steps = 286;

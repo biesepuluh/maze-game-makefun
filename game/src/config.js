@@ -10,27 +10,27 @@ export const PANEL = { x: 902, y: 84, width: 356, height: 614 };
 // and the violet Heart. `decor` picks the wall dressing render.js draws.
 export const LEVELS = [
   {
-    name: 'The Damp Entry', size: 15, loops: 20, flasks: 3, sentries: 0, chalk: 6,
+    name: 'The Damp Entry', size: 15, loops: 20, flasks: 3, sentries: 0, chalk: 6, spikes: 2, portals: 0,
     parSeconds: 75, oilDrain: 0.42, hue: 174,
     theme: { floorHue: 178, floorSat: 46, wallHue: 186, wallSat: 24, accentHue: 160, decor: 'drip' },
   },
   {
-    name: 'Moss Galleries', size: 19, loops: 30, flasks: 4, sentries: 1, chalk: 8,
+    name: 'Moss Galleries', size: 19, loops: 30, flasks: 4, sentries: 1, chalk: 8, spikes: 4, portals: 1,
     parSeconds: 115, oilDrain: 0.5, hue: 132,
     theme: { floorHue: 134, floorSat: 52, wallHue: 116, wallSat: 30, accentHue: 92, decor: 'moss' },
   },
   {
-    name: 'The Sunken Vault', size: 23, loops: 42, flasks: 5, sentries: 2, chalk: 9,
+    name: 'The Sunken Vault', size: 23, loops: 42, flasks: 5, sentries: 2, chalk: 9, spikes: 6, portals: 1,
     parSeconds: 160, oilDrain: 0.56, hue: 205,
     theme: { floorHue: 208, floorSat: 52, wallHue: 218, wallSat: 30, accentHue: 190, decor: 'drip' },
   },
   {
-    name: 'Ember Descent', size: 27, loops: 56, flasks: 6, sentries: 3, chalk: 10,
+    name: 'Ember Descent', size: 27, loops: 56, flasks: 6, sentries: 3, chalk: 10, spikes: 8, portals: 1,
     parSeconds: 215, oilDrain: 0.62, hue: 24,
     theme: { floorHue: 16, floorSat: 58, wallHue: 26, wallSat: 42, accentHue: 38, decor: 'ember' },
   },
   {
-    name: 'Heart of the Deep', size: 31, loops: 72, flasks: 7, sentries: 4, chalk: 12,
+    name: 'Heart of the Deep', size: 31, loops: 72, flasks: 7, sentries: 4, chalk: 12, spikes: 10, portals: 2,
     parSeconds: 285, oilDrain: 0.68, hue: 268,
     theme: { floorHue: 272, floorSat: 50, wallHue: 260, wallSat: 34, accentHue: 300, decor: 'crystal' },
   },
@@ -66,6 +66,14 @@ export const TUNING = {
   sentryWarningRadiusCells: 6.5,
   sentryOilSpill: 25,
   sentryTimePenaltySeconds: 8,
+  // v3 systems: rune portals teleport between paired rings, spike traps
+  // cycle up/down, and a rescued firefly widens the lantern's light.
+  portalCooldownSeconds: 3,
+  spikeOilLoss: 10,
+  spikeTimePenaltySeconds: 3,
+  spikeCycleSeconds: 4,
+  spikeUpSeconds: 2.6,
+  fireflyLightBonusCells: 1.3,
   scoreBase: 12000,
 };
 
@@ -81,6 +89,8 @@ export function levelConfig(index) {
     flasks: 7 + extra,
     sentries: Math.min(7, 4 + extra),
     chalk: 12 + extra,
+    spikes: Math.min(16, 10 + extra * 2),
+    portals: 2,
     parSeconds: 285 + extra * 45,
     oilDrain: Math.min(0.85, 0.68 + extra * 0.03),
     hue,
