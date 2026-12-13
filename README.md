@@ -11,7 +11,10 @@ You wake at the bottom of a stone maze with a brass key somewhere in the dark, a
 locked exit door leaking green light, and a lantern that is always burning down.
 Every corridor you walk is drawn onto your map; every wrong turn costs seconds,
 steps, and oil. Rune portals fold the maze in half, spike traps bite on a
-rhythm, a caged firefly waits to widen your light — and the dark is hunting you.
+rhythm, a caged firefly waits to widen your light — and taking the key wakes
+**the Warden**, a crowned shadow that hunts you by pathfinding all the way to
+the exit. The escape is a chase: dash through corners, portal across the maze,
+and don't look back.
 
 ## How to play
 
@@ -43,6 +46,19 @@ rhythm, a caged firefly waits to widen your light — and the dark is hunting yo
 - **Rescue the firefly** — one caged firefly per depth, hidden in a dead
   end. Free it and three glowing companions orbit your lantern for the rest
   of the run, widening your light and map reveal.
+- **👹 Survive the Warden** — picking up the brass key wakes the Warden, a
+  horned boss-shadow twice a sentry's size. It re-paths to you with A* every
+  0.7s and never stops; its distance is shown in the HUD, on the minimap, and
+  in a red label over its crown. A touch spills 30% oil and adds 10 seconds.
+  It is a touch slower than you — corners, portals, and the dash break its line.
+- **💨 Shadow Dash** (`Shift` / `E`, 3.5s cooldown) — burst up to 3 cells the
+  way you face, leaving teal ghost afterimages and brief invulnerability.
+  Walls still stop you, so aim down an open corridor. The HUD shows READY or
+  the recharge timer.
+- **⛩ Claim a Relic Shrine blessing** — one torii shrine per depth, hidden in
+  a dead end. Stand on it and press `1` Bright Lantern (wider light), `2`
+  Swift Boots (+28% speed — outrun the Warden), or `3` Ward Shield (a violet
+  bubble that eats one sentry/Warden hit). One blessing per run, worth +500.
 - **Race the clock** — score falls with time, steps, and penalties, and rises
   with leftover oil. Finish under par with no sentry hits for three stars.
   Best times and campaign stars per level are saved on your device and shown
@@ -54,6 +70,8 @@ rhythm, a caged firefly waits to widen your light — and the dark is hunting yo
 | --- | --- |
 | `WASD` / arrow keys (hold) | Walk cell to cell |
 | Click a lit / explored cell | Auto-route there (A* pathfinding, route flashes) |
+| `Shift` / `E` | Shadow Dash — burst 3 cells forward (3.5s cooldown) |
+| `1` / `2` / `3` | At a Relic Shrine: Bright Lantern / Swift Boots / Ward Shield |
 | `F` | Burn a flare (−12% oil, reveals a wide circle on the map) |
 | `C` | Drop / reclaim a chalk arrow mark (limited stock) |
 | `P` / `Esc` | Pause |
@@ -82,8 +100,11 @@ node serve.ts   # then open http://localhost:8080
 ```
 
 Screenshot scenes are deterministic: `?shot=cover|title|key|finish&seed=7`
-(see `shots.json`). Sound is procedural WebAudio (steps, key, flask, door,
-sentry hit, finish fanfare, dripping-cave ambience) and starts on first input.
+(see `shots.json`) — cover stages the Warden mid-hunt with dash afterimages,
+the claimed shrine, portal, spikes and open EXIT in one frame. Sound is
+procedural WebAudio (steps, key, flask, door, sentry hit, Warden roar, dash
+whoosh, shrine chime, finish fanfare, dripping-cave ambience) and starts on
+first input.
 
 ## Layout
 
