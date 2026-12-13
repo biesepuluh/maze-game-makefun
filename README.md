@@ -10,7 +10,8 @@
 You wake at the bottom of a stone maze with a brass key somewhere in the dark, a
 locked exit door leaking green light, and a lantern that is always burning down.
 Every corridor you walk is drawn onto your map; every wrong turn costs seconds,
-steps, and oil.
+steps, and oil. Rune portals fold the maze in half, spike traps bite on a
+rhythm, a caged firefly waits to widen your light — and the dark is hunting you.
 
 ## How to play
 
@@ -32,6 +33,16 @@ steps, and oil.
   the way you travelled, shown on the floor and the minimap. Stock is limited
   per level (6–12); press `C` on an old mark to pick the chalk back up and
   move it.
+- **Step through rune portals** (level 2+) — paired spinning cyan rings far
+  apart. Stepping in teleports you to the twin ring: a shortcut to the key
+  corridor, or a one-way trip into unmapped dark. Both rings are marked on
+  your map once seen, with a short cooldown so you cannot bounce.
+- **Time the spike traps** — steel teeth cycle up and down on a fixed
+  rhythm (red tips when deadly). Cross while they sleep, or pay 10% oil and
+  a 3-second penalty. Marked ✕ on the map once explored.
+- **Rescue the firefly** — one caged firefly per depth, hidden in a dead
+  end. Free it and three glowing companions orbit your lantern for the rest
+  of the run, widening your light and map reveal.
 - **Race the clock** — score falls with time, steps, and penalties, and rises
   with leftover oil. Finish under par with no sentry hits for three stars.
   Best times and campaign stars per level are saved on your device and shown
@@ -56,7 +67,7 @@ Five seeded campaign depths — The Damp Entry (15×15, teal and dripping),
 Moss Galleries (19×19, bright moss), The Sunken Vault (23×23, deep blue),
 Ember Descent (27×27, orange ember seams in the stone), Heart of the Deep
 (31×31, violet crystal) — each with its own palette, more loops, flasks,
-chalk, and sentries the deeper you go, plus an **Endless**
+chalk, spike traps, rune portals, and sentries the deeper you go, plus an **Endless**
 mode that keeps growing from a shareable seed. Mazes are carved with a
 recursive backtracker and extra loop walls, so alternate routes make oil
 detours and sentry dodges real decisions.
@@ -82,8 +93,8 @@ game/styles.css      page styling
 game/src/config.js   levels, palette, tuning constants
 game/src/random.js   seeded RNG (mulberry32) and cell noise
 game/src/maze.js     maze generation, loop carving, A*, BFS distances
-game/src/world.js    level state: key/door/flask/sentry placement, fog, score
-game/src/render.js   stone maze, lantern light, minimap, HUD, screens
+game/src/world.js    level state: key/door/flask/sentry/portal/spike/firefly placement, fog, score
+game/src/render.js   stone maze, lantern light, portals, spikes, fireflies, minimap, HUD, screens
 game/src/input.js    keyboard walking and click-to-route
 game/src/audio.js    procedural WebAudio sound bank
 game/src/main.js     game loop, movement rules, screenshot scenes
